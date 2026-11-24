@@ -14,16 +14,16 @@ export function handleConnection(
   let generation = 0;
   let closed = false;
   let changingSession = false;
-  let draining = false;
+  let draining: TranslationSession | undefined;
 
   const send = (value: unknown) => {
     if (!closed && socket.readyState === socket.OPEN) socket.send(JSON.stringify(value));
   };
   const error = (code: string, message: string) => send({ type: 'error', code, message });
 
-  async function release(current?: TranslationSession): Promise<void> {
+  async function release(current: TranslationSession, cancel = false): Promise<void> {
     try {
-      await current?.close();
+      await current.close(cancel);
     } catch {
       error('provider_close_failed', 'No se pudo cerrar la sesión del proveedor.');
     }
@@ -34,10 +34,10 @@ export function handleConnection(
     const current = session;
     session = undefined;
     if (current) {
-      draining = true;
+      draining = current;
       changingSession = true;
       await release(current);
-      draining = false;
+      draining = undefined;
       changingSession = false;
     }
     generation++;
@@ -59,6 +59,14 @@ export function handleConnection(
       error('unsupported_session', 'Usa inglés ↔ español con audio PCM mono a 16 kHz.');
       return;
     }
+    const requestedVoice = message.voiceId;
+    if (requestedVoice !== undefined && requestedVoice !== null &&
+      (typeof requestedVoice !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(requestedVoice) ||
+        !outbound || provider.name !== 'openai' || !config.elevenLabsKey)) {
+      error('unsupported_voice', 'La voz elegida no está disponible para esta sesión.');
+      return;
+    }
+    const voiceId = outbound ? (requestedVoice === undefined ? config.defaultVoiceId : requestedVoice ?? undefined) : undefined;
     changingSession = true;
     const current = ++generation;
     const onEvent = (event: ProviderEvent) => {
@@ -74,8 +82,8 @@ export function handleConnection(
     try {
       const sourceLang = outbound ? config.targetLang : config.sourceLang;
       const targetLang = outbound ? config.sourceLang : config.targetLang;
-      const next = await provider.createSession({ sourceLang, targetLang, sampleRate }, onEvent);
-      if (closed || current !== generation) await release(next);
+      const next = await provider.createSession({ sourceLang, targetLang, sampleRate, voiceId }, onEvent);
+      if (closed || current !== generation) await release(next, true);
       else {
         session = next;
         send({ type: 'status', state: 'capturing' });
@@ -92,7 +100,9 @@ export function handleConnection(
   const cleanup = () => {
     if (closed) return;
     closed = true;
-    void stop();
+    const current = session ?? draining;
+    session = undefined;
+    if (current) void release(current, true);
   };
   socket.on('close', cleanup);
   socket.on('error', cleanup);

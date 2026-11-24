@@ -9,7 +9,7 @@ export function selectProvider(config: ServerConfig): TranslationProvider | null
       return null;
     case 'openai':
       if (!config.openaiApiKey) throw new Error('Configura OPENAI_API_KEY en server/.env.');
-      return createOpenAIProvider(config.openaiApiKey);
+      return createOpenAIProvider(config.openaiApiKey, config.elevenLabsKey);
     case 'mock':
       return mockProvider;
     default:

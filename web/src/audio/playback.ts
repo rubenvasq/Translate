@@ -33,13 +33,18 @@ export class AudioPlayback {
     return this.sinkId;
   }
 
-  async setSinkId(sinkId: string): Promise<void> {
-    const ctx = this.ctx as AudioContext & { setSinkId?: (id: string) => Promise<void> };
+  async setSinkId(sinkId: string, onSinkLost?: () => void): Promise<void> {
+    const ctx = this.ctx as AudioContext & { sinkId?: unknown; setSinkId?: (id: string) => Promise<void> };
     if (!ctx.setSinkId) {
       throw new Error('Este navegador no soporta seleccionar salida de audio.');
     }
     await ctx.setSinkId(sinkId);
     this.sinkId = sinkId;
+    if (onSinkLost) {
+      ctx.addEventListener('sinkchange', () => {
+        if (ctx.sinkId !== sinkId) onSinkLost();
+      });
+    }
   }
 
   async resume(): Promise<void> {

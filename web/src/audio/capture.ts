@@ -39,6 +39,7 @@ export async function startCapture(
   onPcm: (pcm: Int16Array) => void,
   onEnded: () => void,
   input: 'tab' | 'microphone' = 'tab',
+  callMode = false,
 ): Promise<AudioCapture> {
   const media = navigator.mediaDevices;
   if (!media || !(input === 'tab' ? media.getDisplayMedia : media.getUserMedia)) {
@@ -55,7 +56,7 @@ export async function startCapture(
       surfaceSwitching: 'exclude',
     } as DisplayMediaStreamOptions;
     stream = input === 'tab' ? await media.getDisplayMedia(options) : await media.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true },
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: { ideal: 1 } },
       video: false,
     });
   } catch (err) {
@@ -83,11 +84,17 @@ export async function startCapture(
     );
   }
 
+  if (callMode && audioTracks.some(track => /CABLE Output\b.*VB-Audio/i.test(track.label))) {
+    stopTracks();
+    throw new CaptureError('unsupported', 'Selecciona el micrófono físico como entrada predeterminada de Windows y vuelve a iniciar.');
+  }
+
   // Si el usuario detiene la compartición desde la barra del navegador.
   let audioContext: AudioContext | undefined;
   try {
     audioContext = new AudioContext({ sampleRate: CAPTURE_SAMPLE_RATE });
     const context = audioContext;
+    if (context.state === 'suspended') await context.resume();
     await context.audioWorklet.addModule('/pcm-worklet.js');
     if (tracks.some(track => track.readyState === 'ended')) {
       throw new CaptureError('unknown', input === 'tab' ? 'La pestaña dejó de compartirse.' : 'El micrófono se desconectó.');
@@ -101,6 +108,9 @@ export async function startCapture(
       source.connect(originalGain);
       originalGain.connect(context.destination);
     }
+    // La voz original nunca se envía a la llamada: en modo llamada la única
+    // pista que llega al cable virtual es la traducción reproducida por
+    // AudioPlayback. El micrófono físico solo alimenta el grafo de captura.
     const worklet = new AudioWorkletNode(context, 'pcm-forwarder', { channelCount: 1, channelCountMode: 'explicit' });
     for (const track of tracks) track.addEventListener('ended', onEnded, { once: true });
 

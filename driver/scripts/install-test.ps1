@@ -1,4 +1,4 @@
-<#
+﻿<#
     Habilita test signing e instala el controlador de prueba.
     REQUIERE ADMINISTRADOR. Si se habilita test signing hay que reiniciar
     antes de que Windows acepte el controlador.
@@ -22,12 +22,13 @@ $package = Join-Path $driverRoot ".sysvad-local\audio\sysvad\x64\$Configuration\
 $inf = Join-Path $package 'ComponentizedAudioSample.inf'
 if (-not (Test-Path -LiteralPath $inf)) { throw "No existe el INF compilado: $inf" }
 
-# Confiar en el certificado de prueba creado por sign-test.ps1.
-$subject = 'CN=Traductor de Voz Test'
-$cert = Get-ChildItem -Path Cert:\CurrentUser\My -CodeSigningCert -ErrorAction SilentlyContinue |
-    Where-Object { $_.Subject -eq $subject } |
-    Select-Object -First 1
-if (-not $cert) { throw "No existe el certificado de prueba '$subject'. Ejecuta sign-test.ps1 primero." }
+# Trust the certificate that signed this exact package.
+$catalog = Join-Path $package 'sysvad.cat'
+$signature = Get-AuthenticodeSignature -LiteralPath $catalog
+$cert = $signature.SignerCertificate
+if (-not $cert -or $cert.Subject -ne 'CN=Traductor de Voz Test') {
+    throw 'El catalogo no tiene la firma de prueba esperada. Ejecuta sign-test.ps1.'
+}
 
 foreach ($storeName in @('Root', 'TrustedPublisher')) {
     $store = New-Object System.Security.Cryptography.X509Certificates.X509Store($storeName, 'LocalMachine')
@@ -37,8 +38,10 @@ foreach ($storeName in @('Root', 'TrustedPublisher')) {
     finally { $store.Close() }
 }
 
-$testSigning = (& bcdedit /get testsigning) -join ' '
-if ($testSigning -match 'Yes') {
+$boot = & bcdedit /enum '{current}'
+if ($LASTEXITCODE -ne 0) { throw 'No se pudo consultar el cargador de Windows.' }
+$testSigning = $boot | Where-Object { $_ -match '^testsigning\s+' }
+if ($testSigning -match '^testsigning\s+(?:Yes|S[i\u00ed]|On|True)\s*$') {
     Write-Host 'Test signing ya esta habilitado.'
 }
 else {
@@ -49,8 +52,26 @@ else {
     return
 }
 
-& pnputil /add-driver $inf /install
+$hardwareId = 'Root\sysvad_ComponentizedAudioSample'
+function Get-TestDevice {
+    Get-PnpDevice -PresentOnly | Where-Object InstanceId -Like 'ROOT\*' | Where-Object {
+        $hardwareIds = Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName 'DEVPKEY_Device_HardwareIds' -ErrorAction SilentlyContinue
+        $hardwareIds.Data -contains $hardwareId
+    }
+}
+
+if (-not (Get-TestDevice)) {
+    $devgen = Get-ChildItem -Path 'C:\Program Files (x86)\Windows Kits\10\Tools\*\x64\devgen.exe' -ErrorAction SilentlyContinue |
+        Sort-Object FullName -Descending | Select-Object -First 1
+    if (-not $devgen) { throw 'No se encontro devgen.exe del WDK.' }
+    & $devgen.FullName /add /bus ROOT /hardwareid $hardwareId
+    if ($LASTEXITCODE -ne 0) { throw "DevGen fallo con codigo $LASTEXITCODE" }
+}
+
+& pnputil /add-driver (Join-Path $package '*.inf') /install
 if ($LASTEXITCODE -ne 0) { throw "pnputil fallo con codigo $LASTEXITCODE" }
+
+if (-not (Get-TestDevice | Where-Object Status -EQ 'OK')) { throw 'Windows no inicio el dispositivo PnP de prueba.' }
 
 & pnputil /enum-drivers | Select-String -Pattern 'Traductor de Voz|ComponentizedAudioSample' -Context 1, 2
 

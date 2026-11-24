@@ -23,17 +23,17 @@ if ($head -ne $expectedHead) {
     Write-Warning "La base de SysVAD esta en $head; el parche se valido contra $expectedHead."
 }
 
-$marker = Join-Path $sysvadRoot 'common.cpp'
-if (Select-String -LiteralPath $marker -SimpleMatch 'm_PcmBridge.Reset();' -Quiet) {
-    Write-Host 'La etapa 2 ya esta aplicada en esta copia de SysVAD.'
-    return
-}
-
 # El parche usa rutas relativas a la raiz del repositorio .sysvad-local.
 Push-Location $repoRoot
 try {
+    git apply --reverse --check --binary $patchPath 2>$null
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host 'El parche actual de etapa 2 ya esta aplicado.'
+        return
+    }
+
     git apply --check --binary $patchPath
-    if ($LASTEXITCODE -ne 0) { throw 'El parche no aplica limpio sobre la base SysVAD.' }
+    if ($LASTEXITCODE -ne 0) { throw 'El parche no aplica limpio. Usa una copia limpia de la revision fijada si esta tiene cambios o un parche anterior.' }
     git apply --binary $patchPath
     if ($LASTEXITCODE -ne 0) { throw 'Fallo al aplicar el parche de la etapa 2.' }
 }

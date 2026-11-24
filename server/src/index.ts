@@ -4,6 +4,7 @@ import Fastify from 'fastify';
 import { loadConfig } from './config.js';
 import { selectProvider } from './providers/index.js';
 import { handleConnection } from './ws/session.js';
+import { registerVoiceRoutes } from './voices.js';
 
 async function main() {
   const config = loadConfig();
@@ -12,6 +13,7 @@ async function main() {
 
   await app.register(cors, { origin: config.clientOrigin });
   await app.register(websocket, { options: { maxPayload: 65_536 } });
+  await app.register(registerVoiceRoutes, { config });
 
   app.get('/health', async (_request, reply) => {
     reply.header('Cache-Control', 'no-store');

@@ -1,4 +1,4 @@
-import { startCapture, CaptureError, CAPTURE_SAMPLE_RATE, type AudioCapture } from './capture';
+import { startCapture, CAPTURE_SAMPLE_RATE, type AudioCapture } from './capture';
 import { AudioPlayback } from './playback';
 import { TranslationClient } from '../net/client';
 
@@ -23,12 +23,12 @@ export class AudioTranslationSession {
   private finishing = false;
   private closed = false;
 
-  constructor(url: string, private readonly input: Input, private readonly events: SessionEvents) {
+  constructor(url: string, private readonly input: Input, private readonly events: SessionEvents, voiceId?: string | null) {
     this.client = new TranslationClient(url, {
       onReady: provider => {
         if (this.closed || this.finishing) return;
         const [source, target] = input === 'tab' ? ['en-US', 'es-ES'] : ['es-ES', 'en-US'];
-        this.client.start(source, target, CAPTURE_SAMPLE_RATE);
+        this.client.start(source, target, CAPTURE_SAMPLE_RATE, voiceId);
         events.onReady(provider);
       },
       onStatus: (state, detail) => {
@@ -61,13 +61,13 @@ export class AudioTranslationSession {
     });
   }
 
-  async start(): Promise<void> {
+  async start(prepareCallOutput?: (capture: AudioCapture) => Promise<void>): Promise<void> {
     const request = startCapture(
       pcm => { if (this.streaming && !this.closed) this.client.sendAudio(pcm); },
       () => this.finish(),
       this.input,
+      this.input === 'microphone' && Boolean(prepareCallOutput),
     );
-    void this.playback.resume().catch(() => this.fail('No se pudo activar la salida de audio.'));
     try {
       const capture = await request;
       if (this.closed) {
@@ -75,10 +75,12 @@ export class AudioTranslationSession {
         return;
       }
       this.capture = capture;
+      await prepareCallOutput?.(capture);
+      if (this.closed) return;
       this.events.onCapture(capture);
       this.client.connect();
     } catch (error) {
-      this.fail(error instanceof CaptureError ? error.message : 'No se pudo iniciar la captura de audio.');
+      this.fail(error instanceof Error ? error.message : 'No se pudo iniciar la captura de audio.');
     }
   }
 

@@ -23,9 +23,23 @@ Abre `http://localhost:5173`. El servidor local publica `http://localhost:8787/h
 
 Puedes copiar `server/.env.example` a `server/.env` y `web/.env.example` a `web/.env` para personalizar el arranque. El entorno del proceso tiene prioridad sobre `server/.env` y el `.env` de la raíz. Las credenciales se leen únicamente en el servidor.
 
+## Voz propia y modo llamada
+
+1. Conecta el proyecto con `npx -y @elevenlabs/cli@latest onboard init` y sigue los pasos de autorización. La CLI guarda la clave en `.env.local` en la raíz. También puedes configurar `ELEVENLABS_API_KEY` en `server/.env` si ya tienes una clave.
+2. En la app, selecciona la pestaña **Micrófono**. En **Voz de la traducción** puedes elegir una voz de tu cuenta o una prediseñada. Para crear un clon, abre **Crear una voz**, escribe un nombre y adjunta una grabación. Tu selección se guarda en el navegador y se aplica a la siguiente sesión de español a inglés. [Clonación de voz en ElevenLabs](https://elevenlabs.io/docs/eleven-creative/voices/voice-cloning/)
+
+   ```dotenv
+   ELEVENLABS_VOICE_ID=tu_id_de_voz
+   ```
+
+3. Instala [VB-CABLE](https://vb-audio.com/Cable/) (`VBCABLE_Setup_x64.exe` como administrador y reinicia). En la videollamada selecciona `CABLE Output` como micrófono. En el traductor activa la pestaña **Ambos**, elige tus audífonos o altavoces como salida y pulsa **Iniciar**. El traductor enruta automáticamente la traducción a `CABLE Input` y usa tu micrófono físico como entrada.
+4. Comparte la pestaña de la videollamada con su audio y permite el acceso al micrófono. Durante la llamada escuchas la conversación en español y los demás reciben solo tu voz en inglés por `CABLE Input`. **Detener** cierra ambas direcciones.
+
+El servidor envía frases cortas del texto traducido a ElevenLabs y reproduce su audio a medida que llega. Esto puede sumar demora a la conversación. La pestaña **Escuchar** (inglés a español) usa el audio de OpenAI. Si configuraste `ELEVENLABS_VOICE_ID`, se usa como selección inicial. Para volver al audio original del traductor, elige **Voz de OpenAI**. Tu voz física nunca se envía al cable virtual: solo llega la traducción.
+
 ## Arquitectura y contratos
 
-Chrome captura la pestaña elegida → AudioWorklet emite PCM → WebSocket → Fastify → adaptador de voz. En retorno, el navegador presenta ambos subtítulos y reproduce el PCM sintetizado mediante Web Audio en la salida de Chrome. La aplicación no graba audio ni lo persiste. Los datos de la sesión viajan en memoria.
+Chrome captura el micrófono o la pestaña elegida → AudioWorklet emite PCM → WebSocket → Fastify → adaptador de voz. En retorno, el navegador presenta ambos subtítulos y reproduce el PCM sintetizado mediante Web Audio: en la salida elegida para escuchar, o en `CABLE Input` cuando la pestaña «Ambos» envía la traducción a la videollamada. La aplicación no graba audio ni lo persiste. Los datos de la sesión viajan en memoria.
 
 | Área y archivos | Contrato |
 | --- | --- |
@@ -44,7 +58,7 @@ Cada contribución se limita a un área de la tabla. Cambios a formatos, mensaje
 
 1. **Base local.** `npm.cmd run typecheck` y `npm.cmd run build` pasan. El arranque sin proveedor informa el estado pendiente y no inicia captura.
 2. **Captura y cierre.** En Chrome, una pestaña con pista de audio es aceptada y el permiso denegado, otra superficie y la falta de audio tienen errores legibles. Detener desde la aplicación, Chrome o una desconexión libera las pistas.
-3. **Proveedor real.** Con credenciales válidas y voz en inglés deben verse ambos subtítulos y oírse la voz española. El volumen y el silencio se aplican a la salida local.
-4. **Prueba integrada.** Validar ambos subtítulos y el cierre en Chrome con audífonos. El modo simulado solo permite comprobar señalización y paso de audio.
+3. **Proveedor real.** Con credenciales válidas deben verse ambos subtítulos: en **Micrófono**, oírse la voz en inglés; en **Escuchar**, la voz en español. El volumen y el silencio se aplican a la salida local.
+4. **Prueba integrada.** Validar ambos subtítulos y el cierre en Chrome con audífonos; en **Ambos**, comprobar además que la videollamada recibe solo la traducción por `CABLE Output`. El modo simulado solo permite comprobar señalización y paso de audio.
 
 El punto de entrada del workspace es `web/src/main.ts` y el servidor activo es `server/src/index.ts`. El borrador anterior de Express/Azure permanece en el árbol como referencia y está fuera de los puntos de entrada y de la compilación activa.

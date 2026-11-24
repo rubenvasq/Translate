@@ -63,8 +63,8 @@ export class TranslationClient {
     };
   }
 
-  start(sourceLang: string, targetLang: string, sampleRate: number): void {
-    this.send({ type: 'start', sourceLang, targetLang, sampleRate });
+  start(sourceLang: string, targetLang: string, sampleRate: number, voiceId?: string | null): void {
+    this.send({ type: 'start', sourceLang, targetLang, sampleRate, voiceId });
   }
 
   stop(): boolean {

@@ -12,6 +12,9 @@
   --danger: #ff6b6b;
   --track: rgba(199, 207, 214, 0.18);
   --radius: 15px;
+  --radius-sm: 10px;
+  --radius-pill: 999px;
+  --line: var(--panel-2);
   --font-body: "Titillium Web", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-display: "Turret Road", "Titillium Web", system-ui, sans-serif;
 }
@@ -95,12 +98,22 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .captions p {
   margin: 0;
   padding: 0.55rem 0.7rem;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--panel-2);
   font-size: 0.95rem;
+  line-height: 1.45;
   word-break: break-word;
+  border-left: 3px solid transparent;
 }
-.panel--captions:last-child .captions p { color: #d8fbff; }
+/* El panel de traducción lleva el acento de la marca para distinguirlo del original. */
+.panel--captions { border-top: 2px solid transparent; }
+.panel--translated { border-top-color: var(--accent); }
+.panel--translated .captions p {
+  color: #d8fbff;
+  background: rgba(28, 183, 205, 0.12);
+  border-left-color: var(--accent);
+}
+.panel--original .captions p { border-left-color: var(--line); }
 .captions:empty::before {
   content: "Esperando audio…";
   color: var(--muted);
@@ -127,34 +140,127 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
   place-items: center;
 }
 
+/* ---------- Pestañas de modo (micrófono / escuchar / ambos) ---------- */
+.modes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.35rem;
+  width: 100%;
+  max-width: 420px;
+  padding: 0.3rem;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.mode {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.6rem 0.4rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-weight: 600;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.mode:hover:not(:disabled):not([aria-selected="true"]) { background: var(--panel-2); color: var(--text); }
+.mode[aria-selected="true"] {
+  background: linear-gradient(180deg, var(--accent-bright), var(--accent));
+  color: #06212a;
+  box-shadow: 0 4px 14px rgba(28, 183, 205, 0.3);
+}
+.mode__icon { font-size: 1.15rem; line-height: 1; }
+.mode__name { font-size: 0.85rem; }
+.mode__desc {
+  margin: 0;
+  max-width: 360px;
+  font-size: 0.85rem;
+  color: var(--muted);
+  text-align: center;
+}
+
+/* Tarjeta de configuración previa a la captura: agrupa fuente, salida,
+   modo llamada y voz para separarlos visualmente del botón de iniciar. */
+.setup {
+  width: 100%;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem 1.1rem;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  text-align: left;
+}
+.setup .hint { margin: 0; }
+
 /* Selector de fuente de audio (pestaña / micrófono) */
 .input-mode {
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: stretch;
   gap: 0.35rem;
   font-size: 0.8rem;
   color: var(--muted);
 }
 .input-mode select {
-  min-width: 280px;
+  width: 100%;
   min-height: 42px;
   padding: 0.5rem 0.85rem;
-  border-radius: 10px;
-  border: 1px solid var(--panel-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
   background: var(--panel);
   color: var(--text);
 }
 .input-mode select:disabled { opacity: 0.55; }
 .call-mode {
-  display: inline-flex;
-  align-items: center;
+  display: flex;
+  align-items: flex-start;
   gap: 0.5rem;
   font-size: 0.8rem;
   color: var(--muted);
   text-align: left;
+  cursor: pointer;
 }
-.call-mode input[type="checkbox"] { accent-color: var(--accent); }
+.call-mode input[type="checkbox"] {
+  accent-color: var(--accent);
+  margin-top: 0.1rem;
+  flex: none;
+}
+
+/* Ajustes de voz (ElevenLabs vía OpenAI) */
+.voice {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+.voice__creation, .voice__form, .voice__actions { display: flex; }
+.voice__creation, .voice__form { flex-direction: column; gap: 0.6rem; }
+.voice__actions { gap: 0.5rem; flex-wrap: wrap; }
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.field input[type="text"] {
+  min-height: 42px;
+  padding: 0.5rem 0.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+}
+.field input[type="file"] {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
 .hero__bubble {
   position: absolute;
   inset: 0;
@@ -179,6 +285,18 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
   font-size: 1.75rem;
   letter-spacing: 0.02em;
 }
+/* Chip de estado: fondo sutil que se adapta al color de cada estado y lo
+   mantiene legible en inicial, conectando, traduciendo, pausado y detenido. */
+.status-chip {
+  padding: 0.3rem 1rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+.status-chip--on { border-color: rgba(61, 220, 132, 0.5); background: rgba(61, 220, 132, 0.1); }
+.status-chip--connecting { border-color: rgba(255, 181, 69, 0.5); background: rgba(255, 181, 69, 0.1); }
+.status-chip--off { border-color: var(--line); background: rgba(255, 255, 255, 0.03); }
 .status__dot {
   width: 11px;
   height: 11px;
@@ -227,27 +345,44 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 /* ---------- Controles ---------- */
 .controls {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
+  flex-direction: column;
   align-items: center;
-  gap: 0.75rem;
+  gap: 1rem;
   margin-top: 1.25rem;
   width: 100%;
 }
+.controls__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.75rem;
+}
+.controls__volumes {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1.5rem;
+}
 .btn {
-  border: 1px solid var(--panel-2);
+  border: 1px solid var(--line);
   background: var(--panel);
   color: var(--text);
   padding: 0.55rem 1.1rem;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   font-weight: 600;
   min-height: 42px;
 }
 .btn:hover:not(:disabled) { background: var(--panel-2); }
+.btn--accent:not(:disabled) {
+  background: linear-gradient(180deg, var(--accent-bright), var(--accent));
+  border-color: var(--accent);
+  color: #06212a;
+}
+.btn--accent:hover:not(:disabled) { background: var(--accent-bright); }
 .btn--stop:not(:disabled) { border-color: rgba(255, 107, 107, 0.5); color: #ffb1b1; }
 .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #06212a; }
 
-.volume { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.75rem; color: var(--muted); }
+.volume { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.75rem; color: var(--muted); }
 .volume__label { text-align: left; }
 .volume__value { display: inline-block; min-width: 3ch; color: var(--text); font-variant-numeric: tabular-nums; }
 .volume input[type="range"] { width: 150px; accent-color: var(--accent); }
@@ -292,5 +427,11 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 @media (prefers-reduced-motion: reduce) {
   .capture-badge__dot { animation: none; }
   .mic { transition: none; }
+}
+
+/* El `gap` del hero manda: los márgenes posteriores se sumaban al espaciado
+   y dejaban separaciones desiguales entre estado, controles, avisos y notas. */
+.hero > * {
+  margin-block: 0;
 }
 

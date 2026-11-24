@@ -13,6 +13,7 @@ export interface SessionConfig {
   sourceLang: string; // BCP-47, p.ej. "en-US"
   targetLang: string; // BCP-47, p.ej. "es-ES"
   sampleRate: number; // Hz del audio PCM entrante, p.ej. 16000
+  voiceId?: string;
 }
 
 /** Evento de transcripción del idioma original (puede ser parcial o final). */
@@ -59,8 +60,8 @@ export type ProviderEvent =
 export interface TranslationSession {
   /** Envía un bloque de audio PCM al proveedor. */
   pushAudio(chunk: Buffer): void;
-  /** Cierra la sesión y libera recursos del proveedor. */
-  close(): Promise<void>;
+  /** Cierra la sesión y libera recursos. Con cancel, descarta el audio pendiente. */
+  close(cancel?: boolean): Promise<void>;
 }
 
 /**

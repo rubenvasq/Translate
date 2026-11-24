@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import type { WebSocket } from '@fastify/websocket';
 import type { ProviderEvent, TranslationProvider, TranslationSession } from './types.js';
+import { createVoiceStream } from './elevenLabs.js';
 
 const Socket = createRequire(import.meta.url)('ws') as new (
   url: string,
@@ -40,7 +41,7 @@ function pcmConverter(up: boolean): (chunk: Buffer) => Buffer {
 
 export class OpenAIConnectionError extends Error {}
 
-export function createOpenAIProvider(apiKey: string): TranslationProvider {
+export function createOpenAIProvider(apiKey: string, elevenLabsKey?: string): TranslationProvider {
   return {
     name: 'openai',
     createSession(config, onEvent): Promise<TranslationSession> {
@@ -50,25 +51,38 @@ export function createOpenAIProvider(apiKey: string): TranslationProvider {
       });
       const upsample = pcmConverter(true);
       const downsample = pcmConverter(false);
+      const targetLanguage = config.targetLang.split('-')[0];
+      const voice = elevenLabsKey && config.voiceId
+        ? createVoiceStream({ apiKey: elevenLabsKey, voiceId: config.voiceId }, targetLanguage, onEvent)
+        : undefined;
       const frame = Buffer.alloc(frameBytes);
       let used = 0;
       let ready = false;
       let closing = false;
+      let cancelled = false;
       let acknowledgedClose = false;
       let closePromise: Promise<void> | undefined;
 
       const send = (message: object) => socket.send(JSON.stringify(message));
       const append = (pcm: Buffer) => send({ type: 'session.input_audio_buffer.append', audio: pcm.toString('base64') });
 
-      function close(): Promise<void> {
+      function close(cancel = false): Promise<void> {
+        if (cancel) {
+          cancelled = true;
+          voice?.abort();
+          closing = true;
+          if (socket.readyState !== socket.CLOSED) socket.terminate();
+        }
         if (closePromise) return closePromise;
         closing = true;
+        const deadline = Date.now() + 7500;
         closePromise = new Promise<void>(resolve => {
           if (socket.readyState === socket.CLOSED) return resolve();
           const timeout = setTimeout(() => socket.terminate(), 5000);
-          socket.once('close', () => {
+          socket.once('close', (code: number) => {
             clearTimeout(timeout);
-            if (!acknowledgedClose) onEvent({ type: 'error', code: 'openai_drain_failed', message: 'OpenAI cerró la conexión antes de confirmar el final de la traducción.' });
+            acknowledgedClose ||= code === 1000;
+            if (!cancelled && !acknowledgedClose) onEvent({ type: 'error', code: 'openai_drain_failed', message: 'OpenAI cerró la conexión antes de confirmar el final de la traducción.' });
             resolve();
           });
           if (socket.readyState !== socket.OPEN) {
@@ -76,11 +90,16 @@ export function createOpenAIProvider(apiKey: string): TranslationProvider {
             return;
           }
           try {
-            if (used > 0) append(frame.subarray(0, used));
+            if (used > 0) {
+              frame.fill(0, used);
+              append(frame);
+            }
             send({ type: 'session.close' });
           } catch {
             socket.terminate();
           }
+        }).then(async () => {
+          if (!cancelled) await voice?.finish(deadline);
         });
         return closePromise;
       }
@@ -109,6 +128,7 @@ export function createOpenAIProvider(apiKey: string): TranslationProvider {
         function fail(message: string) {
           if (closing) return;
           clearTimeout(timeout);
+          voice?.abort();
           if (ready) onEvent({ type: 'error', code: 'openai_connection_failed', message });
           else reject(new OpenAIConnectionError(message));
           if (!closing) {
@@ -161,7 +181,7 @@ export function createOpenAIProvider(apiKey: string): TranslationProvider {
                 type: 'session.update',
                 session: { audio: {
                   input: { transcription: { model: 'gpt-realtime-whisper' }, noise_reduction: null },
-                  output: { language: config.targetLang.split('-')[0] },
+                  output: { language: targetLanguage },
                 } },
               });
               return;
@@ -178,7 +198,8 @@ export function createOpenAIProvider(apiKey: string): TranslationProvider {
               result = { type: 'transcript', text: event.delta, isFinal: false };
             } else if (event.type === 'session.output_transcript.delta') {
               result = { type: 'translation', original: '', translated: event.delta, isFinal: false };
-            } else if (event.type === 'session.output_audio.delta') {
+              voice?.push(event.delta);
+            } else if (event.type === 'session.output_audio.delta' && !voice) {
               if ((event.sample_rate ?? 24_000) !== 24_000 || (event.channels ?? 1) !== 1) {
                 fail('OpenAI devolvió un formato de audio inesperado.');
                 return;

@@ -50,8 +50,8 @@ cd driver
 El script, en orden:
 
 1. Importa el certificado en `LocalMachine\Root` y `LocalMachine\TrustedPublisher` para que la firma deje de ser `UnknownError`.
-2. Consulta `bcdedit /get testsigning`. Si está desactivado, ejecuta `bcdedit /set testsigning on` y **termina**: hay que reiniciar el equipo y volver a ejecutar el script.
-3. Con test signing activo, ejecuta `pnputil /add-driver <package>\ComponentizedAudioSample.inf /install` y enumera los controladores instalados.
+2. Consulta `bcdedit /enum "{current}"`. Si está desactivado, ejecuta `bcdedit /set testsigning on` y **termina**: hay que reiniciar el equipo y volver a ejecutar el script.
+3. Con test signing activo, crea el nodo raíz del INF con DevGen si falta, instala los INF del paquete con PnPUtil y comprueba que Windows inició el dispositivo.
 
 Si Windows ya tenía instalado el sample original con otro nombre, conviene desinstalar primero esa versión desde *Administrador de dispositivos* para evitar que el friendly name antiguo gane la enumeración.
 
