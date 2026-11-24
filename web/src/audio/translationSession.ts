@@ -1,0 +1,128 @@
+import { startCapture, CaptureError, CAPTURE_SAMPLE_RATE, type AudioCapture } from './capture';
+import { AudioPlayback } from './playback';
+import { TranslationClient } from '../net/client';
+
+type Input = 'tab' | 'microphone';
+
+interface SessionEvents {
+  onCapture(capture: AudioCapture): void;
+  onReady(provider: string): void;
+  onStatus(state: 'streaming' | 'finishing' | 'draining', message: string): void;
+  onOriginal(text: string, isFinal: boolean): void;
+  onTranslation(text: string, isFinal: boolean): void;
+  onError(message: string): void;
+  onEnd(): void;
+}
+
+export class AudioTranslationSession {
+  readonly playback = new AudioPlayback(CAPTURE_SAMPLE_RATE);
+  private readonly client: TranslationClient;
+  private capture?: AudioCapture;
+  private timer?: ReturnType<typeof setTimeout>;
+  private streaming = false;
+  private finishing = false;
+  private closed = false;
+
+  constructor(url: string, private readonly input: Input, private readonly events: SessionEvents) {
+    this.client = new TranslationClient(url, {
+      onReady: provider => {
+        if (this.closed || this.finishing) return;
+        const [source, target] = input === 'tab' ? ['en-US', 'es-ES'] : ['es-ES', 'en-US'];
+        this.client.start(source, target, CAPTURE_SAMPLE_RATE);
+        events.onReady(provider);
+      },
+      onStatus: (state, detail) => {
+        if (this.closed) return;
+        if (state === 'capturing' && !this.finishing) {
+          this.streaming = true;
+          events.onStatus('streaming', input === 'tab' ? 'Pestaña conectada' : 'Micrófono listo · Habla en español');
+        }
+        if (state === 'stopped') {
+          if (this.finishing) void this.drain();
+          else this.fail(detail || 'El servidor cerró la sesión.');
+        }
+      },
+      onTranscript: (text, final) => { if (!this.closed) events.onOriginal(text, final); },
+      onTranslation: (_original, text, final) => { if (!this.closed) events.onTranslation(text, final); },
+      onAudio: pcm => { if (!this.closed) this.playback.enqueue(pcm); },
+      onError: (_code, message) => {
+        if (this.finishing && !this.closed) events.onError(message);
+        else this.fail(message);
+      },
+      onClose: () => {
+        if (this.closed) return;
+        if (this.finishing) {
+          events.onError('Se perdió la conexión mientras llegaba el final de la traducción.');
+          void this.drain();
+        } else {
+          this.fail('Se perdió la conexión con el servidor.');
+        }
+      },
+    });
+  }
+
+  async start(): Promise<void> {
+    const request = startCapture(
+      pcm => { if (this.streaming && !this.closed) this.client.sendAudio(pcm); },
+      () => this.finish(),
+      this.input,
+    );
+    void this.playback.resume().catch(() => this.fail('No se pudo activar la salida de audio.'));
+    try {
+      const capture = await request;
+      if (this.closed) {
+        capture.stop();
+        return;
+      }
+      this.capture = capture;
+      this.events.onCapture(capture);
+      this.client.connect();
+    } catch (error) {
+      this.fail(error instanceof CaptureError ? error.message : 'No se pudo iniciar la captura de audio.');
+    }
+  }
+
+  finish(): void {
+    if (this.closed || this.finishing) return;
+    this.finishing = true;
+    this.streaming = false;
+    this.releaseCapture();
+    this.events.onStatus('finishing', 'Recibiendo el final de la traducción…');
+    if (!this.client.stop()) {
+      this.close();
+      return;
+    }
+    this.timer = setTimeout(() => {
+      this.events.onError('El servidor no confirmó el final de la traducción.');
+      void this.drain();
+    }, 8000);
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    clearTimeout(this.timer);
+    this.releaseCapture();
+    this.client.close();
+    void this.playback.close().catch(() => {});
+    this.events.onEnd();
+  }
+
+  private releaseCapture(): void {
+    this.capture?.stop();
+    this.capture = undefined;
+  }
+
+  private async drain(): Promise<void> {
+    clearTimeout(this.timer);
+    this.events.onStatus('draining', 'Reproduciendo el final de la traducción…');
+    await this.playback.drain();
+    this.close();
+  }
+
+  private fail(message: string): void {
+    if (this.closed) return;
+    this.events.onError(message);
+    this.close();
+  }
+}

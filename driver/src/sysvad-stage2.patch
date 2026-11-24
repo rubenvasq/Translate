@@ -1,0 +1,917 @@
+diff --git a/audio/sysvad/EndpointsCommon/minwavertstream.cpp b/audio/sysvad/EndpointsCommon/minwavertstream.cpp
+index adea0c8..9511da2 100644
+--- a/audio/sysvad/EndpointsCommon/minwavertstream.cpp
++++ b/audio/sysvad/EndpointsCommon/minwavertstream.cpp
+@@ -302,6 +302,21 @@ Return Value:
+     m_bCapture = Capture_;
+     m_ulDmaMovementRate = pWfEx->nAvgBytesPerSec;
+ 
++    //
++    // Traductor de Voz: solo los endpoints propios usan el puente PCM.
++    // El formato de la etapa 2 es PCM16 mono a 48 kHz; cualquier otra
++    // negociación se rechaza de forma controlada.
++    //
++    m_bPcmBridgeStream =
++        (!m_bCapture && m_pMiniport->m_DeviceType == eSpeakerDevice) ||
++        (m_bCapture && m_pMiniport->m_DeviceType == eMicInDevice);
++    if (m_bPcmBridgeStream &&
++        !m_pMiniport->GetAdapterCommObj()->PcmBridgeIsFormatSupported(pWfEx))
++    {
++        DPF(D_ERROR, ("CMiniportWaveRTStream::Init: unsupported PCM format for bridge"));
++        return STATUS_NOT_SUPPORTED;
++    }
++
+     m_pDpc = (PRKDPC)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(KDPC), MINWAVERTSTREAM_POOLTAG);
+     if (!m_pDpc)
+     {
+@@ -344,7 +359,7 @@ Return Value:
+         return ntStatus;
+     }
+ 
+-    if (m_bCapture)
++    if (m_bCapture && !m_bPcmBridgeStream)
+     {
+         ReadRegistrySettings();
+             DWORD toneFrequency = 0;
+@@ -414,7 +429,7 @@ Return Value:
+             return ntStatus;
+         }
+     }
+-    else if (!g_DoNotCreateDataFiles)
++    else if (!g_DoNotCreateDataFiles && !m_bPcmBridgeStream)
+     {
+         //
+         // Create an output file for the render data.
+@@ -1211,6 +1226,13 @@ NTSTATUS CMiniportWaveRTStream::SetState
+ 
+             KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
+ 
++            // Traductor de Voz: al detener uno de los dos flujos se descarta
++            // lo pendiente para que un reinicio no herede audio antiguo.
++            if (m_bPcmBridgeStream)
++            {
++                pAdapterComm->PcmBridgeReset();
++            }
++
+             // Wait until all work items are completed.
+             if (!m_bCapture && !g_DoNotCreateDataFiles)
+             {
+@@ -1469,11 +1491,9 @@ VOID CMiniportWaveRTStream::UpdatePosition
+                                         0);
+         }
+ 
+-        if (!g_DoNotCreateDataFiles)
+-        {
+-            // Read from buffer and write to a file.
+-            ReadBytes(ByteDisplacement);
+-        }
++        // Traductor de Voz: el puente necesita el DMA aunque no se guarde a
++        // archivo. ReadBytes decide qué hacer con los datos.
++        ReadBytes(ByteDisplacement);
+     }
+     
+     // Increment the DMA position by the number of bytes displaced since the last
+@@ -1510,13 +1530,24 @@ ByteDisplacement - # of bytes to process.
+ --*/
+ {
+     ULONG bufferOffset = m_ullLinearPosition % m_ulDmaBufferSize;
++    PADAPTERCOMMON pAdapterComm = m_pMiniport->GetAdapterCommObj();
+ 
+     // Normally this will loop no more than once for a single wrap, but if
+     // many bytes have been displaced then this may loops many times.
+     while (ByteDisplacement > 0)
+     {
+         ULONG runWrite = min(ByteDisplacement, m_ulDmaBufferSize - bufferOffset);
++
++        if (m_bPcmBridgeStream)
++        {
++            // Traductor de Voz: entregar audio del puente; silencio en underrun.
++            pAdapterComm->PcmBridgeRead(m_pDmaBuffer + bufferOffset, runWrite);
++        }
++        else
++        {
+             m_ToneGenerator.GenerateSine(m_pDmaBuffer + bufferOffset, runWrite);
++        }
++
+         bufferOffset = (bufferOffset + runWrite) % m_ulDmaBufferSize;
+         ByteDisplacement -= runWrite;
+     }
+@@ -1541,13 +1572,25 @@ ByteDisplacement - # of bytes to process.
+ --*/
+ {
+     ULONG bufferOffset = m_ullLinearPosition % m_ulDmaBufferSize;
++    PADAPTERCOMMON pAdapterComm = m_pMiniport->GetAdapterCommObj();
+ 
+     // Normally this will loop no more than once for a single wrap, but if
+     // many bytes have been displaced then this may loops many times.
+     while (ByteDisplacement > 0)
+     {
+         ULONG runWrite = min(ByteDisplacement, m_ulDmaBufferSize - bufferOffset);
+-        m_SaveData.WriteData(m_pDmaBuffer + bufferOffset, runWrite);
++
++        if (m_bPcmBridgeStream)
++        {
++            // Traductor de Voz: el audio reproducido alimenta la captura.
++            // Esta ruta no depende de g_DoNotCreateDataFiles.
++            pAdapterComm->PcmBridgeWrite(m_pDmaBuffer + bufferOffset, runWrite);
++        }
++        else if (!g_DoNotCreateDataFiles)
++        {
++            m_SaveData.WriteData(m_pDmaBuffer + bufferOffset, runWrite);
++        }
++
+         bufferOffset = (bufferOffset + runWrite) % m_ulDmaBufferSize;
+         ByteDisplacement -= runWrite;
+     }
+diff --git a/audio/sysvad/EndpointsCommon/minwavertstream.h b/audio/sysvad/EndpointsCommon/minwavertstream.h
+index 4e9e882..df9189e 100644
+--- a/audio/sysvad/EndpointsCommon/minwavertstream.h
++++ b/audio/sysvad/EndpointsCommon/minwavertstream.h
+@@ -92,6 +92,7 @@ protected:
+     CMiniportWaveRT*            m_pMiniport;
+     ULONG                       m_ulPin;
+     BOOLEAN                     m_bCapture;
++    BOOLEAN                     m_bPcmBridgeStream; // Traductor de Voz: este stream usa el puente.
+     BOOLEAN                     m_bUnregisterStream;
+     ULONG                       m_ulDmaBufferSize;
+     BYTE*                       m_pDmaBuffer;
+diff --git a/audio/sysvad/EndpointsCommon/speakerwavtable.h b/audio/sysvad/EndpointsCommon/speakerwavtable.h
+index 6fb058a..dd249d6 100644
+--- a/audio/sysvad/EndpointsCommon/speakerwavtable.h
++++ b/audio/sysvad/EndpointsCommon/speakerwavtable.h
+@@ -19,20 +19,20 @@ Abstract:
+ #include "AudioModule0.h"
+ #include "AudioModule1.h"
+ 
+-// To keep the code simple assume device supports only 48KHz, 16-bit, stereo (PCM and NON-PCM)
++// Traductor de Voz: PCM16 mono a 48 kHz (unico formato de la etapa 2).
+ 
+-#define SPEAKER_DEVICE_MAX_CHANNELS                 2       // Max Channels.
++#define SPEAKER_DEVICE_MAX_CHANNELS                 1       // Max Channels.
+ 
+-#define SPEAKER_HOST_MAX_CHANNELS                   2       // Max Channels.
++#define SPEAKER_HOST_MAX_CHANNELS                   1       // Max Channels.
+ #define SPEAKER_HOST_MIN_BITS_PER_SAMPLE            16      // Min Bits Per Sample
+ #define SPEAKER_HOST_MAX_BITS_PER_SAMPLE            16      // Max Bits Per Sample
+-#define SPEAKER_HOST_MIN_SAMPLE_RATE                24000   // Min Sample Rate
+-#define SPEAKER_HOST_MAX_SAMPLE_RATE                96000   // Max Sample Rate
++#define SPEAKER_HOST_MIN_SAMPLE_RATE                48000   // Min Sample Rate
++#define SPEAKER_HOST_MAX_SAMPLE_RATE                48000   // Max Sample Rate
+ 
+-#define SPEAKER_OFFLOAD_MAX_CHANNELS                2       // Max Channels.
++#define SPEAKER_OFFLOAD_MAX_CHANNELS                1       // Max Channels.
+ #define SPEAKER_OFFLOAD_MIN_BITS_PER_SAMPLE         16      // Min Bits Per Sample
+ #define SPEAKER_OFFLOAD_MAX_BITS_PER_SAMPLE         16      // Max Bits Per Sample
+-#define SPEAKER_OFFLOAD_MIN_SAMPLE_RATE             44100   // Min Sample Rate
++#define SPEAKER_OFFLOAD_MIN_SAMPLE_RATE             48000   // Min Sample Rate
+ #define SPEAKER_OFFLOAD_MAX_SAMPLE_RATE             48000   // Max Sample Rate
+ 
+ #define SPEAKER_LOOPBACK_MAX_CHANNELS               SPEAKER_HOST_MAX_CHANNELS          // Must be equal to host pin's Max Channels.
+@@ -71,15 +71,15 @@ KSDATAFORMAT_WAVEFORMATEXTENSIBLE SpeakerAudioEngineSupportedDeviceFormats[] =
+         {
+             {
+                 WAVE_FORMAT_EXTENSIBLE,
++                1,
++                48000,
++                96000,
+                 2,
+-                44100,
+-                176400,
+-                4,
+                 16,
+                 sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)
+             },
+             16,
+-            KSAUDIO_SPEAKER_STEREO,
++            KSAUDIO_SPEAKER_MONO,
+             STATICGUIDOF(KSDATAFORMAT_SUBTYPE_PCM)
+         }
+     },
+@@ -96,15 +96,15 @@ KSDATAFORMAT_WAVEFORMATEXTENSIBLE SpeakerAudioEngineSupportedDeviceFormats[] =
+         {
+             {
+                 WAVE_FORMAT_EXTENSIBLE,
+-                2,
+-                24000,
++                1,
++                48000,
+                 96000,
+-                4,
++                2,
+                 16,
+                 sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)
+             },
+             16,
+-            KSAUDIO_SPEAKER_STEREO,
++            KSAUDIO_SPEAKER_MONO,
+             STATICGUIDOF(KSDATAFORMAT_SUBTYPE_PCM)
+         }
+     },
+@@ -121,15 +121,15 @@ KSDATAFORMAT_WAVEFORMATEXTENSIBLE SpeakerAudioEngineSupportedDeviceFormats[] =
+         {
+             {
+                 WAVE_FORMAT_EXTENSIBLE,
+-                2,
++                1,
+                 48000,
+-                192000,
+-                4,
++                96000,
++                2,
+                 16,
+                 sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)
+             },
+             16,
+-            KSAUDIO_SPEAKER_STEREO,
++            KSAUDIO_SPEAKER_MONO,
+             STATICGUIDOF(KSDATAFORMAT_SUBTYPE_PCM)
+         }
+     },
+@@ -146,15 +146,15 @@ KSDATAFORMAT_WAVEFORMATEXTENSIBLE SpeakerAudioEngineSupportedDeviceFormats[] =
+         {
+             {
+                 WAVE_FORMAT_EXTENSIBLE,
++                1,
++                48000,
++                96000,
+                 2,
+-                88200,
+-                352800,
+-                4,
+                 16,
+                 sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)
+             },
+             16,
+-            KSAUDIO_SPEAKER_STEREO,
++            KSAUDIO_SPEAKER_MONO,
+             STATICGUIDOF(KSDATAFORMAT_SUBTYPE_PCM)
+         }
+     },
+@@ -171,15 +171,15 @@ KSDATAFORMAT_WAVEFORMATEXTENSIBLE SpeakerAudioEngineSupportedDeviceFormats[] =
+         {
+             {
+                 WAVE_FORMAT_EXTENSIBLE,
+-                2,
++                1,
++                48000,
+                 96000,
+-                384000,
+-                4,
++                2,
+                 16,
+                 sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)
+             },
+             16,
+-            KSAUDIO_SPEAKER_STEREO,
++            KSAUDIO_SPEAKER_MONO,
+             STATICGUIDOF(KSDATAFORMAT_SUBTYPE_PCM)
+         }
+     }
+@@ -201,15 +201,15 @@ KSDATAFORMAT_WAVEFORMATEXTENSIBLE SpeakerHostPinSupportedDeviceFormats[] =
+         {
+             {
+                 WAVE_FORMAT_EXTENSIBLE,
+-                2,
+-                24000,
++                1,
++                48000,
+                 96000,
+-                4,
++                2,
+                 16,
+                 sizeof(WAVEFORMATEXTENSIBLE)-sizeof(WAVEFORMATEX)
+             },
+             16,
+-            KSAUDIO_SPEAKER_STEREO,
++            KSAUDIO_SPEAKER_MONO,
+             STATICGUIDOF(KSDATAFORMAT_SUBTYPE_PCM)
+         }
+     },
+@@ -226,15 +226,15 @@ KSDATAFORMAT_WAVEFORMATEXTENSIBLE SpeakerHostPinSupportedDeviceFormats[] =
+         {
+             {
+                 WAVE_FORMAT_EXTENSIBLE,
++                1,
++                48000,
++                96000,
+                 2,
+-                32000,
+-                128000,
+-                4,
+                 16,
+                 sizeof(WAVEFORMATEXTENSIBLE)-sizeof(WAVEFORMATEX)
+             },
+             16,
+-            KSAUDIO_SPEAKER_STEREO,
++            KSAUDIO_SPEAKER_MONO,
+             STATICGUIDOF(KSDATAFORMAT_SUBTYPE_PCM)
+         }
+     },
+@@ -251,15 +251,15 @@ KSDATAFORMAT_WAVEFORMATEXTENSIBLE SpeakerHostPinSupportedDeviceFormats[] =
+         {
+             {
+                 WAVE_FORMAT_EXTENSIBLE,
++                1,
++                48000,
++                96000,
+                 2,
+-                44100,
+-                176400,
+-                4,
+                 16,
+                 sizeof(WAVEFORMATEXTENSIBLE)-sizeof(WAVEFORMATEX)
+             },
+             16,
+-            KSAUDIO_SPEAKER_STEREO,
++            KSAUDIO_SPEAKER_MONO,
+             STATICGUIDOF(KSDATAFORMAT_SUBTYPE_PCM)
+         }
+     },
+@@ -276,15 +276,15 @@ KSDATAFORMAT_WAVEFORMATEXTENSIBLE SpeakerHostPinSupportedDeviceFormats[] =
+         {
+             {
+                 WAVE_FORMAT_EXTENSIBLE,
+-                2,
++                1,
+                 48000,
+-                192000,
+-                4,
++                96000,
++                2,
+                 16,
+                 sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)
+             },
+             16,
+-            KSAUDIO_SPEAKER_STEREO,
++            KSAUDIO_SPEAKER_MONO,
+             STATICGUIDOF(KSDATAFORMAT_SUBTYPE_PCM)
+         }
+     },
+@@ -301,15 +301,15 @@ KSDATAFORMAT_WAVEFORMATEXTENSIBLE SpeakerHostPinSupportedDeviceFormats[] =
+         {
+             {
+                 WAVE_FORMAT_EXTENSIBLE,
++                1,
++                48000,
++                96000,
+                 2,
+-                88200,
+-                352800,
+-                4,
+                 16,
+                 sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)
+             },
+             16,
+-            KSAUDIO_SPEAKER_STEREO,
++            KSAUDIO_SPEAKER_MONO,
+             STATICGUIDOF(KSDATAFORMAT_SUBTYPE_PCM)
+         }
+     },
+@@ -326,15 +326,15 @@ KSDATAFORMAT_WAVEFORMATEXTENSIBLE SpeakerHostPinSupportedDeviceFormats[] =
+         {
+             {
+                 WAVE_FORMAT_EXTENSIBLE,
+-                2,
++                1,
++                48000,
+                 96000,
+-                384000,
+-                4,
++                2,
+                 16,
+                 sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)
+             },
+             16,
+-            KSAUDIO_SPEAKER_STEREO,
++            KSAUDIO_SPEAKER_MONO,
+             STATICGUIDOF(KSDATAFORMAT_SUBTYPE_PCM)
+         }
+     }
+@@ -356,15 +356,15 @@ KSDATAFORMAT_WAVEFORMATEXTENSIBLE SpeakerOffloadPinSupportedDeviceFormats[] =
+         {
+             {
+                 WAVE_FORMAT_EXTENSIBLE,
++                1,
++                48000,
++                96000,
+                 2,
+-                44100,
+-                176400,
+-                4,
+                 16,
+                 sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)
+             },
+             16,
+-            KSAUDIO_SPEAKER_STEREO,
++            KSAUDIO_SPEAKER_MONO,
+             STATICGUIDOF(KSDATAFORMAT_SUBTYPE_PCM)
+         }
+     },
+@@ -381,15 +381,15 @@ KSDATAFORMAT_WAVEFORMATEXTENSIBLE SpeakerOffloadPinSupportedDeviceFormats[] =
+         {
+             {
+                 WAVE_FORMAT_EXTENSIBLE,
+-                2,
++                1,
+                 48000,
+-                192000,
+-                4,
++                96000,
++                2,
+                 16,
+                 sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)
+             },
+             16,
+-            KSAUDIO_SPEAKER_STEREO,
++            KSAUDIO_SPEAKER_MONO,
+             STATICGUIDOF(KSDATAFORMAT_SUBTYPE_PCM)
+         }
+     }
+diff --git a/audio/sysvad/TabletAudioSample/ComponentizedAudioSample.inx b/audio/sysvad/TabletAudioSample/ComponentizedAudioSample.inx
+index c665586..ebadd57 100644
+--- a/audio/sysvad/TabletAudioSample/ComponentizedAudioSample.inx
++++ b/audio/sysvad/TabletAudioSample/ComponentizedAudioSample.inx
+@@ -569,18 +569,18 @@ KEYWORDDETECTORCONTOSOADAPTER_CLSID2 = {207F3D0C-5C79-496F-A94C-D3D2934DBFA9}
+ 
+ ;Localizable
+ 
+-ProviderName = "TODO-Set-Provider"
+-MfgName      = "TODO-Set-Manufacturer"
+-MsCopyRight  = "TODO-Set-Copyright"
++ProviderName = "Traductor de Voz"
++MfgName      = "Traductor de Voz"
++MsCopyRight  = "Copyright (c) Traductor de Voz"
+ 
+ 
+-SYSVAD_SA.DeviceDesc="Virtual Audio Device (WDM) - Tablet Sample"
+-SYSVAD_ComponentizedAudioSample.SvcDesc="Virtual Audio Device (WDM) - Tablet Sample Driver"
++SYSVAD_SA.DeviceDesc="Traductor de Voz · Dispositivo virtual"
++SYSVAD_ComponentizedAudioSample.SvcDesc="Traductor de Voz · Controlador de audio virtual"
+ SYSVAD_MIDI="Virtual Audio Device (WDM) - Midi Device"
+ 
+ ;; friendly names
+-SYSVAD.WaveSpeaker.szPname="SYSVAD Wave Speaker"
+-SYSVAD.TopologySpeaker.szPname="SYSVAD Topology Speaker"
++SYSVAD.WaveSpeaker.szPname="Traductor de Voz · Enviar"
++SYSVAD.TopologySpeaker.szPname="Traductor de Voz · Enviar"
+ 
+ SYSVAD.WaveSpeakerHeadphone.szPname="SYSVAD Wave Speaker Headphone"
+ SYSVAD.TopologySpeakerHeadphone.szPname="SYSVAD Topology Speaker Headphone"
+@@ -591,8 +591,8 @@ SYSVAD.TopologyHdmi.szPname="SYSVAD Topology HDMI"
+ SYSVAD.WaveSpdif.szPname="SYSVAD Wave SPDIF"
+ SYSVAD.TopologySpdif.szPname="SYSVAD Topology SPDIF"
+ 
+-SYSVAD.WaveMicIn.szPname="SYSVAD Wave Microphone Headphone"
+-SYSVAD.TopologyMicIn.szPname="SYSVAD Topology Microphone Headphone"
++SYSVAD.WaveMicIn.szPname="Traductor de Voz · Micrófono"
++SYSVAD.TopologyMicIn.szPname="Traductor de Voz · Micrófono"
+ 
+ SYSVAD.WaveMicArray1.szPname="SYSVAD Wave Microphone Array - Front"
+ SYSVAD.TopologyMicArray1.szPname="SYSVAD Topology Microphone Array - Front"
+@@ -618,5 +618,5 @@ SYSVAD.TopologyUsbHsMic.szPname="SYSVAD Topology USB Headset Microphone"
+ MicArray1CustomName= "Internal Microphone Array - Front"
+ MicArray2CustomName= "Internal Microphone Array - Rear"
+ MicArray3CustomName= "Internal Microphone Array - Front/Rear"
+-MicInCustomName= "External Microphone Headphone"
++MicInCustomName= "Traductor de Voz · Micrófono"
+ 
+diff --git a/audio/sysvad/TabletAudioSample/micinwavtable.h b/audio/sysvad/TabletAudioSample/micinwavtable.h
+index 64acba0..8f7c2ce 100644
+--- a/audio/sysvad/TabletAudioSample/micinwavtable.h
++++ b/audio/sysvad/TabletAudioSample/micinwavtable.h
+@@ -21,7 +21,7 @@ Abstract:
+ #define MICIN_DEVICE_MAX_CHANNELS           1       // Max Channels.
+ #define MICIN_MIN_BITS_PER_SAMPLE_PCM       16      // Min Bits Per Sample
+ #define MICIN_MAX_BITS_PER_SAMPLE_PCM       16      // Max Bits Per Sample
+-#define MICIN_MIN_SAMPLE_RATE               8000    // Min Sample Rate
++#define MICIN_MIN_SAMPLE_RATE               48000   // Min Sample Rate (unico formato de la etapa 2)
+ #define MICIN_MAX_SAMPLE_RATE               48000   // Max Sample Rate
+ 
+ //
+@@ -47,8 +47,8 @@ KSDATAFORMAT_WAVEFORMATEXTENSIBLE MicInPinSupportedDeviceFormats[] =
+             {
+                 WAVE_FORMAT_EXTENSIBLE,
+                 1,
+-                8000,
+-                16000,
++                48000,
++                96000,
+                 2,
+                 16,
+                 sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)
+@@ -72,8 +72,8 @@ KSDATAFORMAT_WAVEFORMATEXTENSIBLE MicInPinSupportedDeviceFormats[] =
+             {
+                 WAVE_FORMAT_EXTENSIBLE,
+                 1,
+-                11025,
+-                22050,
++                48000,
++                96000,
+                 2,
+                 16,
+                 sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)
+@@ -97,8 +97,8 @@ KSDATAFORMAT_WAVEFORMATEXTENSIBLE MicInPinSupportedDeviceFormats[] =
+             {
+                 WAVE_FORMAT_EXTENSIBLE,
+                 1,
+-                16000,
+-                32000,
++                48000,
++                96000,
+                 2,
+                 16,
+                 sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)
+@@ -122,8 +122,8 @@ KSDATAFORMAT_WAVEFORMATEXTENSIBLE MicInPinSupportedDeviceFormats[] =
+             {
+                 WAVE_FORMAT_EXTENSIBLE,
+                 1,
+-                22050,
+-                44100,
++                48000,
++                96000,
+                 2,
+                 16,
+                 sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)
+@@ -147,8 +147,8 @@ KSDATAFORMAT_WAVEFORMATEXTENSIBLE MicInPinSupportedDeviceFormats[] =
+             {
+                 WAVE_FORMAT_EXTENSIBLE,
+                 1,
+-                24000,
+                 48000,
++                96000,
+                 2,
+                 16,
+                 sizeof(WAVEFORMATEXTENSIBLE)-sizeof(WAVEFORMATEX)
+@@ -172,8 +172,8 @@ KSDATAFORMAT_WAVEFORMATEXTENSIBLE MicInPinSupportedDeviceFormats[] =
+             {
+                 WAVE_FORMAT_EXTENSIBLE,
+                 1,
+-                32000,
+-                64000,
++                48000,
++                96000,
+                 2,
+                 16,
+                 sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)
+@@ -197,8 +197,8 @@ KSDATAFORMAT_WAVEFORMATEXTENSIBLE MicInPinSupportedDeviceFormats[] =
+             {
+                 WAVE_FORMAT_EXTENSIBLE,
+                 1,
+-                44100,
+-                88200,
++                48000,
++                96000,
+                 2,
+                 16,
+                 sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)
+diff --git a/audio/sysvad/common.cpp b/audio/sysvad/common.cpp
+index 1334411..8637964 100644
+--- a/audio/sysvad/common.cpp
++++ b/audio/sysvad/common.cpp
+@@ -20,6 +20,7 @@ Abstract:
+ #include "savedata.h"
+ #include "IHVPrivatePropertySet.h"
+ #include "simple.h"
++#include "pcm_bridge.h"
+ 
+ #ifdef SYSVAD_BTH_BYPASS
+ #include <limits.h>
+@@ -84,6 +85,8 @@ class CAdapterCommon :
+         PCSYSVADHW              m_pHW;                  // Virtual SYSVAD HW object
+         PPORTCLSETWHELPER       m_pPortClsEtwHelper;
+ 
++        PcmBridge               m_PcmBridge;            // Traductor de Voz: render -> capture.
++
+         static LONG             m_AdapterInstances;     // # of adapter objects.
+ 
+         DWORD                   m_dwIdleRequests;
+@@ -285,6 +288,26 @@ class CAdapterCommon :
+             _In_ ULONG              CapturePinId
+         );
+ 
++        // Traductor de Voz: puente PCM compartido.
++        STDMETHODIMP_(VOID) PcmBridgeWrite
++        (
++            _In_reads_bytes_(ByteCount) const BYTE* Data,
++            _In_ ULONG ByteCount
++        );
++
++        STDMETHODIMP_(VOID) PcmBridgeRead
++        (
++            _Out_writes_bytes_(ByteCount) BYTE* Data,
++            _In_ ULONG ByteCount
++        );
++
++        STDMETHODIMP_(VOID) PcmBridgeReset(void);
++
++        STDMETHODIMP_(BOOLEAN) PcmBridgeIsFormatSupported
++        (
++            _In_ const WAVEFORMATEX* Format
++        );
++
+ #ifdef SYSVAD_BTH_BYPASS
+         STDMETHODIMP_(NTSTATUS) InitBthScoBypass();
+         
+@@ -789,6 +812,9 @@ Return Value:
+     m_pHW                   = NULL;
+     m_pPortClsEtwHelper     = NULL;
+ 
++    // Puente PCM: estado inicial limpio al arrancar el adaptador.
++    m_PcmBridge.Reset();
++
+     InitializeListHead(&m_SubdeviceCache);
+ 
+ #ifdef SYSVAD_USB_SIDEBAND
+@@ -933,6 +959,53 @@ Parameter 3: 0
+ Parameter 4: 0
+ 
+ */
++//=============================================================================
++#pragma code_seg()
++STDMETHODIMP_(VOID)
++CAdapterCommon::PcmBridgeWrite
++(
++    _In_reads_bytes_(ByteCount) const BYTE* Data,
++    _In_ ULONG ByteCount
++)
++{
++    m_PcmBridge.Write(Data, ByteCount);
++} // PcmBridgeWrite
++
++//=============================================================================
++#pragma code_seg()
++STDMETHODIMP_(VOID)
++CAdapterCommon::PcmBridgeRead
++(
++    _Out_writes_bytes_(ByteCount) BYTE* Data,
++    _In_ ULONG ByteCount
++)
++{
++    m_PcmBridge.Read(Data, ByteCount);
++} // PcmBridgeRead
++
++//=============================================================================
++#pragma code_seg()
++STDMETHODIMP_(VOID)
++CAdapterCommon::PcmBridgeReset
++(
++    void
++)
++{
++    m_PcmBridge.Reset();
++} // PcmBridgeReset
++
++//=============================================================================
++#pragma code_seg()
++STDMETHODIMP_(BOOLEAN)
++CAdapterCommon::PcmBridgeIsFormatSupported
++(
++    _In_ const WAVEFORMATEX* Format
++)
++{
++    return PcmBridge::IsFormatSupported(Format);
++} // PcmBridgeIsFormatSupported
++
++//=============================================================================
+ #pragma code_seg()
+ STDMETHODIMP
+ CAdapterCommon::WriteEtwEvent
+diff --git a/audio/sysvad/common.h b/audio/sysvad/common.h
+index 17e8ebc..f2052c4 100644
+--- a/audio/sysvad/common.h
++++ b/audio/sysvad/common.h
+@@ -698,6 +698,32 @@ DECLARE_INTERFACE_(IAdapterCommon, IUnknown)
+         _In_ ULONG  CaptureEndpointNameLen,
+         _In_ ULONG  CapturePinId
+     ) PURE;
++
++    // Traductor de Voz: puente PCM compartido por los dos endpoints propios.
++    STDMETHOD_(VOID, PcmBridgeWrite)
++    (
++        THIS_
++        _In_reads_bytes_(ByteCount) const BYTE* Data,
++        _In_ ULONG ByteCount
++    ) PURE;
++
++    STDMETHOD_(VOID, PcmBridgeRead)
++    (
++        THIS_
++        _Out_writes_bytes_(ByteCount) BYTE* Data,
++        _In_ ULONG ByteCount
++    ) PURE;
++
++    STDMETHOD_(VOID, PcmBridgeReset)
++    (
++        THIS
++    ) PURE;
++
++    STDMETHOD_(BOOLEAN, PcmBridgeIsFormatSupported)
++    (
++        THIS_
++        _In_ const WAVEFORMATEX* Format
++    ) PURE;
+ };
+ 
+ typedef IAdapterCommon *PADAPTERCOMMON;
+diff --git a/audio/sysvad/pcm_bridge.h b/audio/sysvad/pcm_bridge.h
+new file mode 100644
+index 0000000..268279c
+--- /dev/null
++++ b/audio/sysvad/pcm_bridge.h
+@@ -0,0 +1,196 @@
++#pragma once
++
++//
++// Puente PCM acotado entre el endpoint de render «Traductor de Voz · Enviar»
++// y el endpoint de captura «Traductor de Voz · Micrófono».
++//
++// Formato fijo de la etapa 2: PCM16 mono a 48 kHz (2 bytes por muestra).
++// El búfer se asigna dentro del adaptador (pool no paginado) y se protege con
++// un KSPIN_LOCK porque UpdatePosition() puede ejecutarse en DISPATCH_LEVEL.
++//
++// Política:
++//   - Overflow: se descartan las muestras más antiguas para no aumentar la
++//     latencia. Se contabiliza en m_OverflowCount.
++//   - Underrun: la captura rellena con silencio. Se contabiliza en
++//     m_UnderrunCount.
++//   - Reset: al detener cualquiera de los dos flujos puenteados y al iniciar
++//     el adaptador, para que un flujo nuevo nunca herede audio viejo.
++//
++
++#include <wdm.h>
++
++#define TVPCM_SAMPLE_RATE_HZ        48000
++#define TVPCM_CHANNELS              1
++#define TVPCM_BITS_PER_SAMPLE       16
++#define TVPCM_BYTES_PER_SAMPLE      2
++#define TVPCM_AVG_BYTES_PER_SEC     96000
++#define TVPCM_BUFFER_MS             100
++#define TVPCM_BUFFER_BYTES          ((ULONG)(TVPCM_SAMPLE_RATE_HZ * TVPCM_BUFFER_MS / 1000) * TVPCM_BYTES_PER_SAMPLE)
++
++static_assert(TVPCM_BUFFER_BYTES > 0, "PCM bridge buffer must not be empty");
++static_assert((TVPCM_BUFFER_BYTES % TVPCM_BYTES_PER_SAMPLE) == 0, "PCM bridge buffer must hold whole samples");
++
++class PcmBridge final
++{
++public:
++    PcmBridge()
++    {
++        KeInitializeSpinLock(&m_Lock);
++        Reset();
++    }
++
++    // Acepta PCM16 mono a 48 kHz, tanto WAVE_FORMAT_PCM como
++    // WAVE_FORMAT_EXTENSIBLE con KSDATAFORMAT_SUBTYPE_PCM.
++    static BOOLEAN IsFormatSupported(_In_ const WAVEFORMATEX* Format)
++    {
++        if (Format == NULL)
++        {
++            return FALSE;
++        }
++
++        if (Format->wFormatTag != WAVE_FORMAT_PCM &&
++            Format->wFormatTag != WAVE_FORMAT_EXTENSIBLE)
++        {
++            return FALSE;
++        }
++
++        if (Format->nChannels != TVPCM_CHANNELS ||
++            Format->nSamplesPerSec != TVPCM_SAMPLE_RATE_HZ ||
++            Format->wBitsPerSample != TVPCM_BITS_PER_SAMPLE ||
++            Format->nBlockAlign != TVPCM_BYTES_PER_SAMPLE ||
++            Format->nAvgBytesPerSec != TVPCM_AVG_BYTES_PER_SEC)
++        {
++            return FALSE;
++        }
++
++        if (Format->wFormatTag == WAVE_FORMAT_EXTENSIBLE)
++        {
++            if (Format->cbSize < sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX))
++            {
++                return FALSE;
++            }
++
++            const WAVEFORMATEXTENSIBLE* extensible =
++                reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(Format);
++            if (!IsEqualGUIDAligned(extensible->SubFormat, KSDATAFORMAT_SUBTYPE_PCM))
++            {
++                return FALSE;
++            }
++        }
++
++        return TRUE;
++    }
++
++    // Descarta todo lo pendiente. Llamar desde PASSIVE_LEVEL o DISPATCH_LEVEL.
++    void Reset()
++    {
++        KIRQL oldIrql;
++        KeAcquireSpinLock(&m_Lock, &oldIrql);
++        m_Read = 0;
++        m_Write = 0;
++        m_Size = 0;
++        KeReleaseSpinLock(&m_Lock, oldIrql);
++    }
++
++    // El render escribe el DMA recién reproducido en el búfer compartido.
++    void Write(_In_reads_bytes_(ByteCount) const BYTE* Data, _In_ ULONG ByteCount)
++    {
++        if (Data == NULL || ByteCount == 0)
++        {
++            return;
++        }
++
++        KIRQL oldIrql;
++        KeAcquireSpinLock(&m_Lock, &oldIrql);
++
++        if (ByteCount >= TVPCM_BUFFER_BYTES)
++        {
++            // Un bloque completo o mayor: solo importa la parte más reciente.
++            Data += ByteCount - TVPCM_BUFFER_BYTES;
++            ByteCount = TVPCM_BUFFER_BYTES;
++            m_Read = 0;
++            m_Write = 0;
++            m_Size = 0;
++            ++m_OverflowCount;
++        }
++        else if (ByteCount > TVPCM_BUFFER_BYTES - m_Size)
++        {
++            // Drop-oldest: avanzar la lectura para mantener la latencia acotada.
++            const ULONG drop = ByteCount - (TVPCM_BUFFER_BYTES - m_Size);
++            m_Read = (m_Read + drop) % TVPCM_BUFFER_BYTES;
++            m_Size -= drop;
++            ++m_OverflowCount;
++        }
++
++        const ULONG first = (ByteCount < TVPCM_BUFFER_BYTES - m_Write)
++            ? ByteCount
++            : TVPCM_BUFFER_BYTES - m_Write;
++        RtlCopyMemory(m_Bytes + m_Write, Data, first);
++        if (ByteCount > first)
++        {
++            RtlCopyMemory(m_Bytes, Data + first, ByteCount - first);
++        }
++
++        m_Write = (m_Write + ByteCount) % TVPCM_BUFFER_BYTES;
++        m_Size += ByteCount;
++
++        KeReleaseSpinLock(&m_Lock, oldIrql);
++    }
++
++    // La captura lee del búfer compartido; lo que falte sale como silencio.
++    void Read(_Out_writes_bytes_(ByteCount) BYTE* Data, _In_ ULONG ByteCount)
++    {
++        if (Data == NULL || ByteCount == 0)
++        {
++            return;
++        }
++
++        KIRQL oldIrql;
++        KeAcquireSpinLock(&m_Lock, &oldIrql);
++
++        const ULONG available = (ByteCount < m_Size) ? ByteCount : m_Size;
++        if (available < ByteCount)
++        {
++            ++m_UnderrunCount;
++        }
++
++        const ULONG first = (available < TVPCM_BUFFER_BYTES - m_Read)
++            ? available
++            : TVPCM_BUFFER_BYTES - m_Read;
++        RtlCopyMemory(Data, m_Bytes + m_Read, first);
++        if (available > first)
++        {
++            RtlCopyMemory(Data + first, m_Bytes, available - first);
++        }
++
++        if (ByteCount > available)
++        {
++            RtlZeroMemory(Data + available, ByteCount - available);
++        }
++
++        m_Read = (m_Read + available) % TVPCM_BUFFER_BYTES;
++        m_Size -= available;
++
++        KeReleaseSpinLock(&m_Lock, oldIrql);
++    }
++
++    ULONG GetOverflowCount() const { return m_OverflowCount; }
++    ULONG GetUnderrunCount() const { return m_UnderrunCount; }
++    ULONG GetQueuedBytes()
++    {
++        KIRQL oldIrql;
++        KeAcquireSpinLock(&m_Lock, &oldIrql);
++        const ULONG queued = m_Size;
++        KeReleaseSpinLock(&m_Lock, oldIrql);
++        return queued;
++    }
++
++private:
++    KSPIN_LOCK  m_Lock;
++    BYTE        m_Bytes[TVPCM_BUFFER_BYTES];
++    ULONG       m_Read = 0;
++    ULONG       m_Write = 0;
++    ULONG       m_Size = 0;
++    ULONG       m_OverflowCount = 0;
++    ULONG       m_UnderrunCount = 0;
++};

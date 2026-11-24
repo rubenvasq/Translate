@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Traductor de voz en tiempo real</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Titillium+Web:wght@400;600;700&family=Turret+Road:wght@500;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div class="shell">
+      <!-- Barra superior -->
+      <header class="topbar">
+        <div class="brand"><span class="brand__accent">Traductor</span>&nbsp;de Voz</div>
+      </header>
+
+      <main class="layout">
+        <!-- Columna izquierda: subtítulos originales -->
+        <section class="panel panel--captions" aria-labelledby="orig-title">
+          <h2 class="panel__title" id="orig-title">Original (EN)</h2>
+          <div id="sub-original" class="captions" aria-live="polite"></div>
+        </section>
+
+        <!-- Centro: hero de captura -->
+        <section class="hero">
+          <div class="hero__visual">
+            <img class="hero__bubble" src="/assets/figma/bubble.svg" alt="" aria-hidden="true" />
+            <img class="hero__wave" src="/assets/figma/waveform.svg" alt="" aria-hidden="true" />
+          </div>
+
+          <p class="hero__state" aria-live="polite">
+            <span id="conn-dot" class="status__dot status__dot--off"></span>
+            <span id="conn-text">Desconectado</span>
+          </p>
+
+          <label class="input-mode">Fuente de audio
+            <select id="input-mode">
+              <option value="tab">Pestaña · inglés a español</option>
+              <option value="microphone" selected>Mi micrófono · español a inglés</option>
+            </select>
+          </label>
+          <p id="microphone-help" class="hint" hidden>Usa audífonos. Cuando el micrófono esté listo, habla en español. La voz en inglés se reproduce mientras hablas, con un breve retraso.</p>
+
+          <label class="input-mode">Salida de audio
+            <select id="output-device">
+              <option value="">Salida predeterminada (escucha local)</option>
+            </select>
+          </label>
+          <label class="call-mode">
+            <input id="call-mode" type="checkbox" />
+            Modo llamada: enviar traducción al dispositivo virtual
+          </label>
+          <p id="output-help" class="hint">En modo llamada, selecciona el extremo virtual «Traductor de Voz · Enviar» antes de iniciar.</p>
+
+          <button id="btn-start" type="button" class="mic" aria-label="Iniciar captura de audio">
+            <img src="/assets/figma/mic.svg" alt="" aria-hidden="true" />
+          </button>
+
+          <span id="capture-badge" class="capture-badge" hidden>
+            <span class="capture-badge__dot"></span> <span id="capture-label">Capturando audio de la pestaña</span>
+          </span>
+
+          <div class="controls" role="group" aria-label="Controles de reproducción">
+            <button id="btn-stop" type="button" class="btn btn--stop" disabled>Detener</button>
+            <button id="btn-mute" type="button" class="btn" disabled aria-pressed="false">Silenciar traducción</button>
+            <label class="volume">
+              <span class="volume__label">Volumen traducción <span id="volume-value" class="volume__value">75%</span></span>
+              <input id="volume" type="range" min="0" max="100" value="75" disabled />
+            </label>
+            <label class="volume">
+              <span class="volume__label">Volumen original <span id="original-volume-value" class="volume__value">25%</span></span>
+              <input id="original-volume" type="range" min="0" max="100" value="25" disabled />
+            </label>
+          </div>
+          <p id="original-volume-help" class="hint" hidden>
+            Chrome mantiene el audio directo. Ajusta el original en el reproductor de la pestaña compartida.
+          </p>
+
+          <p id="error" class="error" role="alert" hidden></p>
+
+          <p class="privacy">
+            El audio de la fuente que elijas se envía al servidor solo mientras la captura
+            está activa. No se graba ni se guarda audio.
+          </p>
+        </section>
+
+        <!-- Columna derecha: subtítulos traducidos -->
+        <section class="panel panel--captions" aria-labelledby="trad-title">
+          <h2 class="panel__title" id="trad-title">Traducción (ES)</h2>
+          <div id="sub-translated" class="captions" aria-live="polite"></div>
+        </section>
+      </main>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
