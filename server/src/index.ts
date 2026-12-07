@@ -30,7 +30,7 @@ async function main() {
     websocket: true,
     preValidation: async (request, reply) => {
       if (request.headers.origin !== config.clientOrigin) {
-        await reply.code(403).send({ error: 'Origen no autorizado.' });
+        return reply.code(403).send({ error: 'Origen no autorizado.' });
       }
     },
   }, socket => handleConnection(socket, config, provider));

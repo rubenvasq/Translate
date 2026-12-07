@@ -26,7 +26,12 @@ app.whenReady().then(async () => {
   contents.session.setPermissionRequestHandler((sender, permission, callback, details) =>
     callback(sender === contents && audioPermissions.has(permission) && local(details.requestingUrl)));
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  contents.on('will-navigate', event => event.preventDefault());
+  contents.on('will-navigate', event => {
+    if (!local(event.url)) event.preventDefault();
+  });
+  contents.on('will-redirect', event => {
+    if (!local(event.url)) event.preventDefault();
+  });
   await window.loadURL(page);
   window.show();
   console.log('Traductor de voz: interfaz de escritorio cargada.');

@@ -12,7 +12,7 @@ export const registerVoiceRoutes: FastifyPluginAsync<{ config: ServerConfig }> =
   app.addHook('onRequest', async (request, reply) => {
     reply.header('Cache-Control', 'no-store');
     if (request.headers.origin !== config.clientOrigin) {
-      await reply.code(403).send({ error: 'Origen no autorizado.' });
+      return reply.code(403).send({ error: 'Origen no autorizado.' });
     }
   });
 
