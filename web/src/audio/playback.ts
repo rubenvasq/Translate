@@ -18,6 +18,9 @@ export class AudioPlayback {
   private muted = false;
   private volume = 1;
   private sinkId = '';
+  private originalSource?: MediaStreamAudioSourceNode;
+  private sendingOriginal = false;
+  private readonly queued = new Set<AudioBufferSourceNode>();
 
   constructor(private readonly sampleRate: number) {
     this.ctx = new AudioContext({ sampleRate });
@@ -51,8 +54,27 @@ export class AudioPlayback {
     if (this.ctx.state === 'suspended') await this.ctx.resume();
   }
 
+  attachOriginal(stream: MediaStream): void {
+    this.originalSource = this.ctx.createMediaStreamSource(stream);
+  }
+
+  setSendingOriginal(enabled: boolean): void {
+    const source = this.originalSource;
+    if (!source || this.sendingOriginal === enabled || this.ctx.state === 'closed') return;
+    this.sendingOriginal = enabled;
+    if (enabled) {
+      this.gain.disconnect(this.ctx.destination);
+      for (const node of this.queued) node.stop();
+      this.nextTime = 0;
+      source.connect(this.ctx.destination);
+    } else {
+      source.disconnect(this.ctx.destination);
+      this.gain.connect(this.ctx.destination);
+    }
+  }
+
   enqueue(pcm: Int16Array): void {
-    if (pcm.length === 0 || this.ctx.state === 'closed') return;
+    if (this.sendingOriginal || pcm.length === 0 || this.ctx.state === 'closed') return;
     const buffer = this.ctx.createBuffer(1, pcm.length, this.sampleRate);
     const channel = buffer.getChannelData(0);
     for (let i = 0; i < pcm.length; i++) channel[i] = pcm[i] / 0x8000;
@@ -72,11 +94,13 @@ export class AudioPlayback {
     this.tail = new Promise<void>(resolve => {
       this.finishTail = resolve;
       node.onended = () => {
+        this.queued.delete(node);
         node.disconnect();
         resolve();
       };
     });
     node.start(startAt);
+    this.queued.add(node);
     this.nextTime = startAt + buffer.duration;
   }
 

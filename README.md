@@ -25,17 +25,26 @@ Puedes copiar `server/.env.example` a `server/.env` y `web/.env.example` a `web/
 
 ## Voz propia y modo llamada
 
+### App de escritorio para Windows
+
+Desde el repositorio, ejecuta `npm.cmd ci` y después abre `Abrir-Traductor.cmd` o ejecuta `npm.cmd run desktop`. El lanzador usa los servicios locales en los puertos 5173 y 8787 y levanta los que falten.
+
+- **Discord, Teams o Zoom · solo envío**. Elige `CABLE Output` como micrófono de la llamada y tus audífonos como salida. En el traductor abre **Ambos → Solo enviar mi voz**. Durante la intervención, activa **Enviar en español** para enviar el micrófono directo y desactívalo para enviar la traducción al inglés.
+- **Traducción en ambos sentidos**. Con un segundo cable VB-CABLE A o B instalado, usa `CABLE-A Input` o `CABLE-B Input` como salida de la llamada. Pulsa **Detectar cables de audio** y elige su contraparte `CABLE-A Output` o `CABLE-B Output` en el traductor. Elige tus audífonos como salida del traductor, y conserva `CABLE Output` como micrófono de la llamada.
+
+### Configuración de voz y llamadas en Chrome
+
 1. Conecta el proyecto con `npx -y @elevenlabs/cli@latest onboard init` y sigue los pasos de autorización. La CLI guarda la clave en `.env.local` en la raíz. También puedes configurar `ELEVENLABS_API_KEY` en `server/.env` si ya tienes una clave.
-2. En la app, selecciona la pestaña **Micrófono**. En **Voz de la traducción** puedes elegir una voz de tu cuenta o una prediseñada. Para crear un clon, abre **Crear una voz**, escribe un nombre y adjunta una grabación. Tu selección se guarda en el navegador y se aplica a la siguiente sesión de español a inglés. [Clonación de voz en ElevenLabs](https://elevenlabs.io/docs/eleven-creative/voices/voice-cloning/)
+2. Para crear una voz, abre la pestaña **Crear voz**, escribe un nombre y adjunta una grabación. En **Traducir**, el selector **Voz de la traducción** de los modos **Micrófono** y **Ambos** permite elegir una voz de tu cuenta o una prediseñada. Tu selección se guarda en el navegador y se aplica a la siguiente sesión de español a inglés. [Clonación de voz en ElevenLabs](https://elevenlabs.io/docs/eleven-creative/voices/voice-cloning/)
 
    ```dotenv
    ELEVENLABS_VOICE_ID=tu_id_de_voz
    ```
 
 3. Instala [VB-CABLE](https://vb-audio.com/Cable/) (`VBCABLE_Setup_x64.exe` como administrador y reinicia). En la videollamada selecciona `CABLE Output` como micrófono. En el traductor activa la pestaña **Ambos**, elige tus audífonos o altavoces como salida y pulsa **Iniciar**. El traductor enruta automáticamente la traducción a `CABLE Input` y usa tu micrófono físico como entrada.
-4. Comparte la pestaña de la videollamada con su audio y permite el acceso al micrófono. Durante la llamada escuchas la conversación en español y los demás reciben solo tu voz en inglés por `CABLE Input`. **Detener** cierra ambas direcciones.
+4. Comparte la pestaña de la videollamada con su audio y permite el acceso al micrófono. Durante la llamada escuchas la conversación en español y los demás reciben por defecto tu voz en inglés. Activa **Enviar en español** para que te oigan directamente por el mismo cable y desactívalo para volver al inglés. **Detener** cierra ambas direcciones.
 
-El servidor envía frases cortas del texto traducido a ElevenLabs y reproduce su audio a medida que llega. Esto puede sumar demora a la conversación. La pestaña **Escuchar** (inglés a español) usa el audio de OpenAI. Si configuraste `ELEVENLABS_VOICE_ID`, se usa como selección inicial. Para volver al audio original del traductor, elige **Voz de OpenAI**. Tu voz física nunca se envía al cable virtual: solo llega la traducción.
+El servidor envía frases cortas del texto traducido a ElevenLabs y reproduce su audio a medida que llega. Esto puede sumar demora a la conversación. La pestaña **Escuchar** (inglés a español) usa el audio de OpenAI. Si configuraste `ELEVENLABS_VOICE_ID`, se usa como selección inicial. Para volver al audio original del traductor, elige **Voz de OpenAI**. El interruptor de llamada cambia el audio que recibe la otra persona. La sesión de traducción sigue procesando el micrófono para que puedas volver al inglés durante la llamada.
 
 ## Arquitectura y contratos
 

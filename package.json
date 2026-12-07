@@ -8,6 +8,7 @@
     "web"
   ],
   "scripts": {
+    "desktop": "node desktop/launch.cjs",
     "dev": "concurrently -n server,web -c blue,green \"npm:dev:server\" \"npm:dev:web\"",
     "dev:server": "npm --workspace server run dev",
     "dev:web": "npm --workspace web run dev",
@@ -15,6 +16,7 @@
     "typecheck": "npm --workspace server run typecheck && npm --workspace web run typecheck"
   },
   "devDependencies": {
-    "concurrently": "^9.1.0"
+    "concurrently": "^9.1.0",
+    "electron": "44.0.0"
   }
 }

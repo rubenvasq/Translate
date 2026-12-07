@@ -5,6 +5,7 @@ import { AudioTranslationSession } from './audio/translationSession';
 import { configureVoices } from './voiceSettings';
 
 const SERVER_URL = import.meta.env.VITE_SERVER_URL ?? 'http://localhost:8787';
+const desktop = new URLSearchParams(location.search).get('desktop') === '1';
 
 // --- Referencias del DOM ---
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -29,14 +30,45 @@ const originalVolumeValue = $('original-volume-value');
 const originalVolumeHelp = $('original-volume-help');
 const outputDevice = $<HTMLSelectElement>('output-device');
 const callMode = $<HTMLInputElement>('call-mode');
+const callSend = $('call-send');
+const sendOriginal = $<HTMLInputElement>('send-original');
+const callSendStatus = $('call-send-status');
+const translatedSendStatus = 'Enviando en inglés · Traducción';
 const outputHelp = $('output-help');
+const desktopAudio = $('desktop-audio');
+const desktopInput = $<HTMLSelectElement>('desktop-input');
+const desktopDetect = $<HTMLButtonElement>('desktop-detect');
+const audioLanguage = $<HTMLSelectElement>('audio-language');
 const errorBox = $('error');
 const subOriginal = $('sub-original');
 const subTranslated = $('sub-translated');
 const voiceSettings = $('voice-settings');
+const voiceStatus = $('voice-status');
 const translationVoice = $<HTMLSelectElement>('translation-voice');
 const modeTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.mode'));
 const modeDesc = $('mode-desc');
+const sectionTabs = [
+  { button: $<HTMLButtonElement>('translation-tab'), panel: $('translation-panel') },
+  { button: $<HTMLButtonElement>('voices-tab'), panel: $('voices-panel') },
+];
+
+for (const [index, { button }] of sectionTabs.entries()) {
+  button.addEventListener('click', () => {
+    for (const tab of sectionTabs) {
+      const selected = tab.button === button;
+      tab.button.setAttribute('aria-selected', String(selected));
+      tab.button.tabIndex = selected ? 0 : -1;
+      tab.panel.hidden = !selected;
+    }
+  });
+  button.addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? sectionTabs.length - 1 : 1 - index;
+    sectionTabs[next].button.focus();
+    sectionTabs[next].button.click();
+  });
+}
 
 type Mode = 'mic' | 'listen' | 'both';
 const modeDescriptions: Record<Mode, string> = {
@@ -63,12 +95,18 @@ void fetch(SERVER_URL + '/health', { signal: AbortSignal.timeout(5000) })
         creation: $('voice-creation'),
         submit: $<HTMLButtonElement>('voice-create'),
         refresh: $<HTMLButtonElement>('voice-refresh'),
-        status: $('voice-status'),
+        status: voiceStatus,
       });
+    } else {
+      voiceStatus.textContent = 'Configura OpenAI y ElevenLabs para crear una voz.';
     }
     if (provider === 'pending') showError('La integración con un proveedor real está pendiente.');
   })
-  .catch(() => showError('No se pudo consultar el servidor. Inícialo y recarga la página.'))
+  .catch(() => {
+    const message = 'No se pudo consultar el servidor. Inícialo y recarga la página.';
+    showError(message);
+    voiceStatus.textContent = message;
+  })
   .finally(() => { btnStart.disabled = !provider || provider === 'pending'; });
 
 // Vigila que la captura arranque: si getUserMedia/getDisplayMedia o el
@@ -108,15 +146,20 @@ function appendCaption(box: HTMLElement, text: string, isFinal: boolean): void {
 function setMode(): void {
   const microphone = inputMode.value === 'microphone';
   const inCall = callMode.checked;
+  const toEnglish = microphone || audioLanguage.value === 'en';
+  $('audio-language-field').hidden = microphone || inCall;
+  if (!microphone && !inCall) {
+    modeDesc.textContent = `Escucha en ${toEnglish ? 'inglés' : 'español'} el audio de ${desktop ? 'una aplicación de escritorio' : 'una pestaña de Chrome'}.`;
+  }
   voiceSettings.hidden = !microphone || provider !== 'openai';
   microphoneHelp.hidden = !microphone || inCall;
   btnStart.setAttribute('aria-label', inCall ? 'Iniciar traducción de la llamada' : microphone ? 'Activar mi micrófono' : 'Iniciar captura de pestaña');
   btnStop.textContent = inCall || !microphone ? 'Detener' : 'Terminar intervención';
   captureLabel.textContent = inCall ? 'Traducción de la llamada activa' : microphone ? 'Micrófono activo' : 'Capturando audio de la pestaña';
-  $('orig-title').textContent = inCall ? 'Lo que escuchas (ES)' : microphone ? 'Original (ES)' : 'Original (EN)';
-  $('trad-title').textContent = inCall ? 'Lo que envías (EN)' : microphone ? 'Traducción (EN)' : 'Traducción (ES)';
-  subOriginal.lang = inCall || microphone ? 'es' : 'en';
-  subTranslated.lang = microphone ? 'en' : 'es';
+  $('orig-title').textContent = inCall ? 'Lo que escuchas (ES)' : toEnglish ? 'Original (ES)' : 'Original (EN)';
+  $('trad-title').textContent = inCall ? 'Lo que envías (EN)' : toEnglish ? 'Traducción (EN)' : 'Traducción (ES)';
+  subOriginal.lang = inCall || toEnglish ? 'es' : 'en';
+  subTranslated.lang = toEnglish ? 'en' : 'es';
   subOriginal.replaceChildren();
   subTranslated.replaceChildren();
 }
@@ -125,7 +168,9 @@ function setMode(): void {
 // disparando sus handlers existentes para no duplicar la lógica de audio.
 function setTab(mode: Mode): void {
   for (const tab of modeTabs) tab.setAttribute('aria-selected', String(tab.dataset.mode === mode));
-  modeDesc.textContent = modeDescriptions[mode];
+  modeDesc.textContent = desktop && mode === 'listen'
+    ? 'Escucha en español el audio de una aplicación de escritorio.'
+    : modeDescriptions[mode];
   if (mode === 'both') {
     if (!callMode.checked) { callMode.checked = true; callMode.dispatchEvent(new Event('change')); }
     return;
@@ -140,6 +185,12 @@ function currentMode(): Mode {
 }
 
 function setCapturing(active: boolean): void {
+  callSend.hidden = !active || !callMode.checked;
+  sendOriginal.disabled = callSend.hidden;
+  if (callSend.hidden) {
+    sendOriginal.checked = false;
+    callSendStatus.textContent = translatedSendStatus;
+  }
   captureBadge.hidden = !active;
   for (const tab of modeTabs) tab.disabled = active;
   btnStart.disabled = active;
@@ -151,13 +202,8 @@ function setCapturing(active: boolean): void {
   // Si el control queda deshabilitado durante la captura, explica por qué
   // (en modo micrófono no hay audio original que atenuar; en pestaña lo
   // gestiona el reproductor de Chrome).
-  const explain = active && !callMode.checked && originalUnavailable;
+  const explain = active && inputMode.value === 'tab' && originalUnavailable;
   originalVolumeHelp.hidden = !explain;
-  if (explain) {
-    originalVolumeHelp.textContent = inputMode.value === 'microphone'
-      ? 'En modo micrófono oyes tu propia voz directamente; no hay volumen original que ajustar.'
-      : 'Chrome mantiene el audio directo. Ajusta el original en el reproductor de la pestaña compartida.';
-  }
 }
 
 function updatePrimaryVolume(): void {
@@ -174,16 +220,28 @@ function outputSelectionSupported(): boolean {
 // «CABLE Input (VB-Audio Virtual Cable)»; la videollamada selecciona como
 // micrófono la contraparte «CABLE Output (VB-Audio Virtual Cable)».
 const virtualOutput = /CABLE Input\b.*VB-Audio/i;
+const incomingCable = /CABLE-[AB] Output\b.*VB-Audio/i;
+const anyVirtualOutput = /CABLE(?:-[AB])? Input\b.*VB-Audio/i;
 
 function syncOutputControls(): void {
   const supported = outputSelectionSupported();
-  outputDevice.disabled = !supported || Boolean(primary);
+  const micOnly = currentMode() === 'mic';
+  // En «Solo micrófono» la salida está fijada al cable virtual; no se elige.
+  outputDevice.disabled = !supported || micOnly || Boolean(primary);
   callMode.disabled = !supported || Boolean(primary);
+  desktopAudio.hidden = !desktop || currentMode() === 'mic';
+  desktopInput.disabled = Boolean(primary);
+  desktopDetect.disabled = Boolean(primary);
+  audioLanguage.disabled = Boolean(primary);
   for (const tab of modeTabs) tab.disabled = Boolean(primary);
   if (!supported) {
     outputHelp.textContent = 'Este navegador no soporta seleccionar salida de audio. Se usará la salida predeterminada.';
+  } else if (callMode.checked && desktop) {
+    outputHelp.textContent = 'En la aplicación de llamada, elige CABLE Output como micrófono. Selecciona aquí tus audífonos para escuchar.';
   } else if (callMode.checked) {
     outputHelp.textContent = 'Al iniciar, comparte la pestaña de la videollamada con su audio. Escucharás en español. En la videollamada elige «CABLE Output» como micrófono para que te oigan en inglés y usa tu micrófono físico como entrada predeterminada de Windows.';
+  } else if (micOnly) {
+    outputHelp.textContent = 'Tu voz traducida al inglés se envía a «CABLE Input (VB-Audio Virtual Cable)»; tú no la oyes. En la llamada elige «CABLE Output» como micrófono.';
   } else {
     outputHelp.textContent = 'Elige dónde escuchar la traducción. Usa la pestaña «Ambos» para traducir en los dos sentidos.';
   }
@@ -196,7 +254,18 @@ async function refreshOutputDevices(): Promise<void> {
   }
   const selected = outputDevice.value;
   const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
-  const outputs = devices.filter(d => d.kind === 'audiooutput' && (!callMode.checked || !virtualOutput.test(d.label)));
+  if (desktop && !primary) {
+    const previous = desktopInput.value;
+    desktopInput.replaceChildren(new Option(callMode.checked ? 'Solo enviar mi voz' : 'Selecciona un cable de entrada', ''));
+    for (const device of devices) {
+      if (device.kind === 'audioinput' && device.deviceId && !['default', 'communications'].includes(device.deviceId) && incomingCable.test(device.label)) {
+        desktopInput.add(new Option(device.label, device.deviceId));
+      }
+    }
+    if (Array.from(desktopInput.options).some(option => option.value === previous)) desktopInput.value = previous;
+  }
+  const listeningOnly = callMode.checked || (desktop && currentMode() === 'listen');
+  const outputs = devices.filter(d => d.kind === 'audiooutput' && (!listeningOnly || !anyVirtualOutput.test(d.label)));
   outputDevice.replaceChildren();
   const defaultOption = document.createElement('option');
   defaultOption.value = '';
@@ -219,10 +288,19 @@ async function start(): Promise<void> {
   const wantsCallMode = callMode.checked;
   const input = wantsCallMode || inputMode.value === 'microphone' ? 'microphone' : 'tab';
   const selectedOutput = outputDevice.value;
+  const desktopSource = desktop && currentMode() !== 'mic' ? desktopInput.value : '';
+  const wantsIncoming = wantsCallMode && (!desktop || Boolean(desktopSource));
+  // En «Solo micrófono» tu voz traducida al inglés va al cable virtual para que
+  // la oigan los demás; nunca se reproduce en tu salida local (no debes oírte).
+  const routeMicToCable = !wantsCallMode && input === 'microphone';
+  if (desktop && input === 'tab' && !desktopSource) {
+    showError('Detecta y selecciona CABLE-A Output o CABLE-B Output para escuchar la traducción.');
+    return;
+  }
 
-  if (wantsCallMode) {
+  if (wantsCallMode || routeMicToCable) {
     if (!outputSelectionSupported()) {
-      showError('El modo llamada requiere un navegador con soporte de selección de salida de audio.');
+      showError('Este modo requiere un navegador con soporte de selección de salida de audio.');
       return;
     }
   }
@@ -231,6 +309,9 @@ async function start(): Promise<void> {
   inputMode.disabled = true;
   outputDevice.disabled = true;
   callMode.disabled = true;
+  desktopInput.disabled = true;
+  desktopDetect.disabled = true;
+  audioLanguage.disabled = true;
   for (const tab of modeTabs) tab.disabled = true;
   btnStart.disabled = true;
   clearError();
@@ -248,16 +329,17 @@ async function start(): Promise<void> {
 
   try {
     let microphoneReady = false;
-    let tabReady = false;
+    let tabReady = !wantsIncoming;
     let stopping = false;
     let microphoneEnded = false;
-    let tabEnded = !wantsCallMode;
+    let tabEnded = !wantsIncoming;
 
     function endSession() {
       primary = undefined;
       incoming = undefined;
       capture = undefined;
       setCapturing(false);
+      if (wantsCallMode) $('trad-title').textContent = 'Lo que envías (EN)';
       inputMode.disabled = callMode.checked;
       syncOutputControls();
       setConnection('off', 'Desconectado');
@@ -266,12 +348,14 @@ async function start(): Promise<void> {
     function updateCallStatus() {
       if (!microphoneReady || !tabReady || stopping) return;
       setCapturing(true);
-      setConnection('on', 'Escuchas en español · Envías en inglés');
+      setConnection('on', wantsIncoming ? 'Escuchas en español · Llamada activa' : 'Llamada activa · Solo envío');
     }
 
     function finishCall() {
       if (stopping) return;
       stopping = true;
+      sendOriginal.disabled = true;
+      callSend.hidden = true;
       setConnection('on', 'Terminando la traducción…');
       btnStop.disabled = true;
       primary?.finish();
@@ -325,8 +409,8 @@ async function start(): Promise<void> {
       onTranslation: (text, final) => appendCaption(subTranslated, text, final),
       onError: showError,
       onEnd: () => endDirection('microphone'),
-    }, input === 'microphone' ? selectedVoice() : undefined);
-    if (wantsCallMode) {
+    }, input === 'microphone' ? selectedVoice() : null, input === 'microphone' || audioLanguage.value === 'en');
+    if (wantsIncoming) {
       incoming = new AudioTranslationSession(SERVER_URL, 'tab', {
         onCapture(shared) {
           clearConnectWatchdog();
@@ -348,7 +432,10 @@ async function start(): Promise<void> {
     }
     primary = current;
     updatePrimaryVolume();
-    (incoming ?? current).playback.setMuted(btnMute.getAttribute('aria-pressed') === 'true');
+    const startMuted = btnMute.getAttribute('aria-pressed') === 'true';
+    (incoming ?? current).playback.setMuted(startMuted);
+    // Silenciar también pausa el envío de audio para no gastar API mientras tanto.
+    (incoming ?? current).setPaused(startMuted);
     const listener = incoming;
     if (listener) {
       void listener.playback.resume().catch(() => {
@@ -364,7 +451,7 @@ async function start(): Promise<void> {
       current.close();
     });
 
-    if (!wantsCallMode && selectedOutput && outputSelectionSupported()) {
+    if (!wantsCallMode && !routeMicToCable && selectedOutput && outputSelectionSupported()) {
       try {
         await current.playback.setSinkId(selectedOutput);
       } catch (error) {
@@ -373,7 +460,7 @@ async function start(): Promise<void> {
         current.close();
         return;
       }
-    } else if (!wantsCallMode && selectedOutput) {
+    } else if (!wantsCallMode && !routeMicToCable && selectedOutput) {
       showError('Este navegador no soporta seleccionar salida de audio.');
       current.close();
       return;
@@ -384,7 +471,7 @@ async function start(): Promise<void> {
       const devices = await navigator.mediaDevices.enumerateDevices();
       if (incoming !== listener) return;
       const output = devices.find(device => device.kind === 'audiooutput' && device.deviceId === (selectedOutput || 'default'));
-      if (output && virtualOutput.test(output.label)) {
+      if (output && anyVirtualOutput.test(output.label)) {
         throw new Error('Selecciona tus audífonos o altavoces como salida para escuchar en español.');
       }
       if (selectedOutput) await listener.playback.setSinkId(selectedOutput, () => {
@@ -392,9 +479,9 @@ async function start(): Promise<void> {
         showError('Cambió la salida de escucha. Se detuvo la traducción de la llamada.');
         listener.close();
       });
-    });
+    }, desktopSource || undefined);
     if (primary !== current || stopping) return;
-    void current.start(wantsCallMode ? async () => {
+    void current.start(wantsCallMode || routeMicToCable ? async (shared) => {
       const devices = await navigator.mediaDevices.enumerateDevices();
       const outputs = devices.filter(device =>
         device.kind === 'audiooutput' && device.deviceId && device.deviceId !== 'default' &&
@@ -410,7 +497,14 @@ async function start(): Promise<void> {
         showError('Chrome cambió la salida de audio. Se detuvo el envío.');
         current.close();
       });
-    } : undefined);
+      if (primary === current) current.playback.attachOriginal(shared.stream);
+    } : desktopSource ? async () => {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const output = devices.find(device => device.kind === 'audiooutput' && device.deviceId === (selectedOutput || 'default'));
+      if (output && anyVirtualOutput.test(output.label)) {
+        throw new Error('Selecciona tus audífonos o altavoces como salida para escuchar en español.');
+      }
+    } : undefined, input === 'tab' ? desktopSource || undefined : undefined);
   } catch {
     clearConnectWatchdog();
     showError('No se pudo preparar el reproductor de audio.');
@@ -424,7 +518,34 @@ async function start(): Promise<void> {
   }
 }
 
-inputMode.addEventListener('change', setMode);
+audioLanguage.addEventListener('change', setMode);
+inputMode.addEventListener('change', () => {
+  setMode();
+  void refreshOutputDevices();
+});
+desktopDetect.addEventListener('click', async () => {
+  desktopDetect.disabled = true;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    try {
+      await refreshOutputDevices();
+      if (desktopInput.options.length === 1) showError('No se encontró CABLE-A ni CABLE-B. Puedes probar solo el envío en Ambos con VB-CABLE.');
+      else clearError();
+    } finally {
+      stream.getTracks().forEach(track => track.stop());
+    }
+  } catch {
+    showError('Windows no permitió detectar las entradas de audio. Revisa los permisos de micrófono.');
+  } finally {
+    desktopDetect.disabled = Boolean(primary);
+  }
+});
+sendOriginal.addEventListener('change', () => {
+  if (sendOriginal.disabled || !primary) return;
+  primary.playback.setSendingOriginal(sendOriginal.checked);
+  callSendStatus.textContent = sendOriginal.checked ? 'Enviando en español · Micrófono directo' : translatedSendStatus;
+  $('trad-title').textContent = sendOriginal.checked ? 'Traducción de tu voz (EN)' : 'Lo que envías (EN)';
+});
 outputDevice.addEventListener('change', syncOutputControls);
 callMode.addEventListener('change', () => {
   if (callMode.checked) {
@@ -474,8 +595,11 @@ window.addEventListener('pagehide', () => {
 btnMute.addEventListener('click', () => {
   const muted = btnMute.getAttribute('aria-pressed') !== 'true';
   btnMute.setAttribute('aria-pressed', String(muted));
-  btnMute.textContent = muted ? 'Activar traducción' : 'Silenciar traducción';
-  (incoming ?? primary)?.playback.setMuted(muted);
+  btnMute.textContent = muted ? 'Reanudar traducción' : 'Pausar traducción';
+  const target = incoming ?? primary;
+  target?.playback.setMuted(muted);
+  // Pausa/reanuda el envío de audio al servidor para no gastar API en pausa.
+  target?.setPaused(muted);
 });
 
 volume.addEventListener('input', updatePrimaryVolume);

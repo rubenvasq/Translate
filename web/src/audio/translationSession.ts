@@ -22,12 +22,13 @@ export class AudioTranslationSession {
   private streaming = false;
   private finishing = false;
   private closed = false;
+  private paused = false;
 
-  constructor(url: string, private readonly input: Input, private readonly events: SessionEvents, voiceId?: string | null) {
+  constructor(url: string, private readonly input: Input, private readonly events: SessionEvents, voiceId?: string | null, translateToEnglish = input === 'microphone') {
     this.client = new TranslationClient(url, {
       onReady: provider => {
         if (this.closed || this.finishing) return;
-        const [source, target] = input === 'tab' ? ['en-US', 'es-ES'] : ['es-ES', 'en-US'];
+        const [source, target] = translateToEnglish ? ['es-ES', 'en-US'] : ['en-US', 'es-ES'];
         this.client.start(source, target, CAPTURE_SAMPLE_RATE, voiceId);
         events.onReady(provider);
       },
@@ -61,12 +62,13 @@ export class AudioTranslationSession {
     });
   }
 
-  async start(prepareCallOutput?: (capture: AudioCapture) => Promise<void>): Promise<void> {
+  async start(prepareCallOutput?: (capture: AudioCapture) => Promise<void>, deviceId?: string): Promise<void> {
     const request = startCapture(
-      pcm => { if (this.streaming && !this.closed) this.client.sendAudio(pcm); },
+      pcm => { if (this.streaming && !this.paused && !this.closed) this.client.sendAudio(pcm); },
       () => this.finish(),
       this.input,
       this.input === 'microphone' && Boolean(prepareCallOutput),
+      deviceId,
     );
     try {
       const capture = await request;
@@ -82,6 +84,15 @@ export class AudioTranslationSession {
     } catch (error) {
       this.fail(error instanceof Error ? error.message : 'No se pudo iniciar la captura de audio.');
     }
+  }
+
+  /**
+   * Pausa o reanuda el envío de audio al servidor. Mientras está en pausa no se
+   * transcribe/traduce/sintetiza nada (no gasta API); el WebSocket sigue abierto
+   * para reanudar al instante.
+   */
+  setPaused(paused: boolean): void {
+    this.paused = paused;
   }
 
   finish(): void {

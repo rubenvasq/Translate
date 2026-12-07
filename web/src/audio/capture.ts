@@ -12,6 +12,7 @@ export const CAPTURE_SAMPLE_RATE = 16000;
 
 export interface AudioCapture {
   stop(): void;
+  readonly stream: MediaStream;
   readonly originalVolumeAvailable: boolean;
   setOriginalVolume(value: number): void;
 }
@@ -40,9 +41,11 @@ export async function startCapture(
   onEnded: () => void,
   input: 'tab' | 'microphone' = 'tab',
   callMode = false,
+  deviceId?: string,
 ): Promise<AudioCapture> {
   const media = navigator.mediaDevices;
-  if (!media || !(input === 'tab' ? media.getDisplayMedia : media.getUserMedia)) {
+  const shareTab = input === 'tab' && !deviceId;
+  if (!media || !(shareTab ? media.getDisplayMedia : media.getUserMedia)) {
     throw new CaptureError('unsupported', 'Esta fuente de audio requiere Chrome y una página segura o local.');
   }
 
@@ -55,8 +58,10 @@ export async function startCapture(
       selfBrowserSurface: 'exclude',
       surfaceSwitching: 'exclude',
     } as DisplayMediaStreamOptions;
-    stream = input === 'tab' ? await media.getDisplayMedia(options) : await media.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: { ideal: 1 } },
+    stream = shareTab ? await media.getDisplayMedia(options) : await media.getUserMedia({
+      audio: deviceId
+        ? { deviceId: { exact: deviceId }, echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+        : { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: { ideal: 1 } },
       video: false,
     });
   } catch (err) {
@@ -71,7 +76,7 @@ export async function startCapture(
 
   const tracks = stream.getTracks();
   const stopTracks = () => tracks.forEach(track => track.stop());
-  if (input === 'tab' && stream.getVideoTracks()[0]?.getSettings().displaySurface !== 'browser') {
+  if (shareTab && stream.getVideoTracks()[0]?.getSettings().displaySurface !== 'browser') {
     stopTracks();
     throw new CaptureError('unsupported', 'Selecciona una pestaña de Chrome.');
   }
@@ -84,7 +89,7 @@ export async function startCapture(
     );
   }
 
-  if (callMode && audioTracks.some(track => /CABLE Output\b.*VB-Audio/i.test(track.label))) {
+  if (callMode && audioTracks.some(track => /CABLE(?:-[AB])? Output\b.*VB-Audio/i.test(track.label))) {
     stopTracks();
     throw new CaptureError('unsupported', 'Selecciona el micrófono físico como entrada predeterminada de Windows y vuelve a iniciar.');
   }
@@ -101,16 +106,13 @@ export async function startCapture(
     }
     const source = context.createMediaStreamSource(new MediaStream(audioTracks));
     const settings = audioTracks[0].getSettings() as MediaTrackSettings & { suppressLocalAudioPlayback?: boolean };
-    const originalVolumeAvailable = input === 'tab' && settings.suppressLocalAudioPlayback === true;
+    const originalVolumeAvailable = shareTab && settings.suppressLocalAudioPlayback === true;
     const originalGain = context.createGain();
     originalGain.gain.value = 0;
     if (originalVolumeAvailable) {
       source.connect(originalGain);
       originalGain.connect(context.destination);
     }
-    // La voz original nunca se envía a la llamada: en modo llamada la única
-    // pista que llega al cable virtual es la traducción reproducida por
-    // AudioPlayback. El micrófono físico solo alimenta el grafo de captura.
     const worklet = new AudioWorkletNode(context, 'pcm-forwarder', { channelCount: 1, channelCountMode: 'explicit' });
     for (const track of tracks) track.addEventListener('ended', onEnded, { once: true });
 
@@ -141,6 +143,7 @@ export async function startCapture(
 
     return {
       stop,
+      stream,
       originalVolumeAvailable,
       setOriginalVolume(value) {
         originalGain.gain.setTargetAtTime(Math.max(0, Math.min(1, value)), context.currentTime, 0.01);

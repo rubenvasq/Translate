@@ -18,133 +18,166 @@
         <div class="brand"><span class="brand__accent">Traductor</span>&nbsp;de Voz</div>
       </header>
 
-      <main class="layout">
-        <!-- Columna izquierda: subtítulos originales -->
-        <section class="panel panel--captions panel--original" aria-labelledby="orig-title">
-          <h2 class="panel__title" id="orig-title">Original (EN)</h2>
-          <div id="sub-original" class="captions" aria-live="polite"></div>
-        </section>
+      <main>
+        <div class="section-tabs" role="tablist" aria-label="Secciones">
+          <button id="translation-tab" class="section-tab" type="button" role="tab" aria-selected="true">Traducir</button>
+          <button id="voices-tab" class="section-tab" type="button" role="tab" aria-selected="false" tabindex="-1">Crear voz</button>
+        </div>
+        <div id="translation-panel" role="tabpanel" aria-labelledby="translation-tab" tabindex="0">
+          <div class="layout">
+            <!-- Columna izquierda: subtítulos originales -->
+            <section class="panel panel--captions panel--original" aria-labelledby="orig-title">
+              <h2 class="panel__title" id="orig-title">Original (EN)</h2>
+              <div id="sub-original" class="captions" aria-live="polite"></div>
+            </section>
 
-        <!-- Centro: hero de captura -->
-        <section class="hero">
-          <!-- Pestañas de modo de uso -->
-          <div class="modes" role="tablist" aria-label="Modo de uso">
-            <button type="button" class="mode" role="tab" data-mode="mic" aria-selected="true">
-              <span class="mode__icon" aria-hidden="true">🎙️</span>
-              <span class="mode__name">Micrófono</span>
-            </button>
-            <button type="button" class="mode" role="tab" data-mode="listen" aria-selected="false">
-              <span class="mode__icon" aria-hidden="true">🎧</span>
-              <span class="mode__name">Escuchar</span>
-            </button>
-            <button type="button" class="mode" role="tab" data-mode="both" aria-selected="false">
-              <span class="mode__icon" aria-hidden="true">🔁</span>
-              <span class="mode__name">Ambos</span>
-            </button>
-          </div>
-          <p id="mode-desc" class="mode__desc">Hablas en español y los demás te escuchan en inglés.</p>
-
-          <div class="hero__visual">
-            <img class="hero__bubble" src="/assets/figma/bubble.svg" alt="" aria-hidden="true" />
-            <img class="hero__wave" src="/assets/figma/waveform.svg" alt="" aria-hidden="true" />
-          </div>
-
-          <p class="hero__state status-chip status-chip--off" aria-live="polite">
-            <span id="conn-dot" class="status__dot status__dot--off"></span>
-            <span id="conn-text">Desconectado</span>
-          </p>
-
-          <!-- Controles de modo legados: ocultos, pilotados por las pestañas.
-               Conservan la lógica de audio existente (no eliminar). -->
-          <div class="legacy" hidden aria-hidden="true">
-            <select id="input-mode">
-              <option value="tab">Pestaña · inglés a español</option>
-              <option value="microphone" selected>Mi micrófono · español a inglés</option>
-            </select>
-            <label><input id="call-mode" type="checkbox" /> Modo llamada</label>
-          </div>
-
-          <!-- Configuración previa a la captura -->
-          <div class="setup" role="group" aria-label="Configuración de audio">
-            <p id="microphone-help" class="hint" hidden>Usa audífonos. Cuando el micrófono esté listo, habla en español. La voz en inglés se reproduce mientras hablas, con un breve retraso.</p>
-
-            <label class="input-mode">Salida de audio
-              <select id="output-device">
-                <option value="">Salida predeterminada (escucha local)</option>
-              </select>
-            </label>
-            <p id="output-help" class="hint">Elige dónde escuchar la traducción. Usa la pestaña «Ambos» para traducir en los dos sentidos.</p>
-
-            <!-- Selección y creación de voz (ElevenLabs vía OpenAI) -->
-            <div id="voice-settings" class="voice" hidden>
-              <label class="input-mode">Voz de la traducción
-                <select id="translation-voice">
-                  <option value="">Voz de OpenAI</option>
-                </select>
-              </label>
-              <div id="voice-creation" class="voice__creation" hidden>
-                <form id="voice-form" class="voice__form" method="post" enctype="multipart/form-data">
-                  <label class="field">Nombre de la voz
-                    <input name="name" type="text" maxlength="80" required placeholder="Mi voz" />
-                  </label>
-                  <label class="field">Muestra de audio
-                    <input name="sample" type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.webm,.flac,.aac" required />
-                  </label>
-                  <label class="call-mode">
-                    <input name="consent" type="checkbox" required />
-                    Confirmo que tengo permiso para clonar esta voz.
-                  </label>
-                  <div class="voice__actions">
-                    <button id="voice-create" type="submit" class="btn btn--accent">Crear voz</button>
-                    <button id="voice-refresh" type="button" class="btn">Actualizar lista</button>
-                  </div>
-                </form>
+            <!-- Centro: hero de captura -->
+            <section class="hero">
+              <!-- Pestañas de modo de uso -->
+              <div class="modes" role="tablist" aria-label="Modo de uso">
+                <button type="button" class="mode" role="tab" data-mode="mic" aria-selected="true">
+                  <span class="mode__icon" aria-hidden="true">🎙️</span>
+                  <span class="mode__name">Micrófono</span>
+                </button>
+                <button type="button" class="mode" role="tab" data-mode="listen" aria-selected="false">
+                  <span class="mode__icon" aria-hidden="true">🎧</span>
+                  <span class="mode__name">Escuchar</span>
+                </button>
+                <button type="button" class="mode" role="tab" data-mode="both" aria-selected="false">
+                  <span class="mode__icon" aria-hidden="true">🔁</span>
+                  <span class="mode__name">Ambos</span>
+                </button>
               </div>
-              <p id="voice-status" class="hint" role="status" aria-live="polite"></p>
-            </div>
+              <p id="mode-desc" class="mode__desc">Hablas en español y los demás te escuchan en inglés.</p>
+
+              <div class="hero__visual">
+                <img class="hero__bubble" src="/assets/figma/bubble.svg" alt="" aria-hidden="true" />
+                <img class="hero__wave" src="/assets/figma/waveform.svg" alt="" aria-hidden="true" />
+              </div>
+
+              <p class="hero__state status-chip status-chip--off" aria-live="polite">
+                <span id="conn-dot" class="status__dot status__dot--off"></span>
+                <span id="conn-text">Desconectado</span>
+              </p>
+
+              <!-- Controles de modo legados: ocultos, pilotados por las pestañas.
+                   Conservan la lógica de audio existente (no eliminar). -->
+              <div class="legacy" hidden aria-hidden="true">
+                <select id="input-mode">
+                  <option value="tab">Pestaña · inglés a español</option>
+                  <option value="microphone" selected>Mi micrófono · español a inglés</option>
+                </select>
+                <label><input id="call-mode" type="checkbox" /> Modo llamada</label>
+              </div>
+
+              <!-- Configuración previa a la captura -->
+              <div class="setup" role="group" aria-label="Configuración de audio">
+                <p id="microphone-help" class="hint" hidden>Usa audífonos. Cuando el micrófono esté listo, habla en español. La voz en inglés se reproduce mientras hablas, con un breve retraso.</p>
+
+                <label id="audio-language-field" class="input-mode" for="audio-language" hidden>Idioma del audio traducido
+                  <select id="audio-language">
+                    <option value="es">Inglés → Español</option>
+                    <option value="en">Español → Inglés</option>
+                  </select>
+                </label>
+                <label class="input-mode">Salida de audio
+                  <select id="output-device">
+                    <option value="">Salida predeterminada (escucha local)</option>
+                  </select>
+                </label>
+                <p id="output-help" class="hint">Elige dónde escuchar la traducción. Usa la pestaña «Ambos» para traducir en los dos sentidos.</p>
+              <div id="desktop-audio" class="voice" hidden>
+                <label class="input-mode" for="desktop-input">Audio de Discord, Teams o Zoom
+                  <select id="desktop-input" aria-describedby="desktop-input-help"></select>
+                </label>
+                <p id="desktop-input-help" class="hint">Para escuchar la traducción, selecciona CABLE-A Input o CABLE-B Input como salida en la aplicación de llamada.</p>
+                <button id="desktop-detect" class="btn" type="button">Detectar cables de audio</button>
+              </div>
+
+                <!-- Selección y creación de voz (ElevenLabs vía OpenAI) -->
+                <div id="voice-settings" class="voice" hidden>
+                  <label class="input-mode">Voz de la traducción
+                    <select id="translation-voice">
+                      <option value="">Voz de OpenAI</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              <button id="btn-start" type="button" class="mic" aria-label="Iniciar captura de audio">
+                <img src="/assets/figma/mic.svg" alt="" aria-hidden="true" />
+              </button>
+
+              <span id="capture-badge" class="capture-badge" hidden>
+                <span class="capture-badge__dot"></span> <span id="capture-label">Capturando audio de la pestaña</span>
+              </span>
+
+              <!-- Controles en vivo (activos durante la captura) -->
+              <div id="call-send" class="call-send" hidden>
+                <label class="call-send__label">
+                  <input id="send-original" type="checkbox" switch role="switch" disabled />
+                  <span id="send-original-label">Enviar en español</span>
+                </label>
+                <p id="call-send-status" role="status">Enviando en inglés · Traducción</p>
+              </div>
+              <div class="controls" role="group" aria-label="Controles de reproducción">
+                <div class="controls__buttons">
+                  <button id="btn-stop" type="button" class="btn btn--stop" disabled>Detener</button>
+                  <button id="btn-mute" type="button" class="btn" disabled aria-pressed="false">Pausar traducción</button>
+                </div>
+                <div class="controls__volumes">
+                  <label class="volume">
+                    <span class="volume__label">Volumen traducción <span id="volume-value" class="volume__value">75%</span></span>
+                    <input id="volume" type="range" min="0" max="100" value="75" disabled />
+                  </label>
+                  <label class="volume">
+                    <span class="volume__label">Volumen original <span id="original-volume-value" class="volume__value">25%</span></span>
+                    <input id="original-volume" type="range" min="0" max="100" value="25" disabled />
+                  </label>
+                </div>
+              </div>
+              <p id="original-volume-help" class="hint" hidden>
+                Chrome mantiene el audio directo. Ajusta el original en el reproductor de la pestaña compartida.
+              </p>
+
+              <p id="error" class="error" role="alert" hidden></p>
+
+              <p class="privacy">
+                El audio de la fuente que elijas se envía al servidor solo mientras la captura
+                está activa. No se graba ni se guarda audio.
+              </p>
+            </section>
+
+            <!-- Columna derecha: subtítulos traducidos -->
+            <section class="panel panel--captions panel--translated" aria-labelledby="trad-title">
+              <h2 class="panel__title" id="trad-title">Traducción (ES)</h2>
+              <div id="sub-translated" class="captions" aria-live="polite"></div>
+            </section>
           </div>
-
-          <button id="btn-start" type="button" class="mic" aria-label="Iniciar captura de audio">
-            <img src="/assets/figma/mic.svg" alt="" aria-hidden="true" />
-          </button>
-
-          <span id="capture-badge" class="capture-badge" hidden>
-            <span class="capture-badge__dot"></span> <span id="capture-label">Capturando audio de la pestaña</span>
-          </span>
-
-          <!-- Controles en vivo (activos durante la captura) -->
-          <div class="controls" role="group" aria-label="Controles de reproducción">
-            <div class="controls__buttons">
-              <button id="btn-stop" type="button" class="btn btn--stop" disabled>Detener</button>
-              <button id="btn-mute" type="button" class="btn" disabled aria-pressed="false">Silenciar traducción</button>
+        </div>
+        <section id="voices-panel" role="tabpanel" aria-labelledby="voices-tab" tabindex="0" hidden>
+          <div class="panel voice-panel">
+            <h2 class="panel__title">Crear una voz para la traducción</h2>
+            <div id="voice-creation" class="voice__creation" hidden>
+              <form id="voice-form" class="voice__form" method="post" enctype="multipart/form-data">
+                <label class="field">Nombre de la voz
+                  <input name="name" type="text" maxlength="80" required placeholder="Mi voz" />
+                </label>
+                <label class="field">Muestra de audio
+                  <input name="sample" type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.webm,.flac,.aac" required />
+                </label>
+                <label class="call-mode">
+                  <input name="consent" type="checkbox" required />
+                  Confirmo que tengo permiso para clonar esta voz.
+                </label>
+                <div class="voice__actions">
+                  <button id="voice-create" type="submit" class="btn btn--accent">Crear voz</button>
+                </div>
+              </form>
             </div>
-            <div class="controls__volumes">
-              <label class="volume">
-                <span class="volume__label">Volumen traducción <span id="volume-value" class="volume__value">75%</span></span>
-                <input id="volume" type="range" min="0" max="100" value="75" disabled />
-              </label>
-              <label class="volume">
-                <span class="volume__label">Volumen original <span id="original-volume-value" class="volume__value">25%</span></span>
-                <input id="original-volume" type="range" min="0" max="100" value="25" disabled />
-              </label>
-            </div>
+            <button id="voice-refresh" type="button" class="btn" disabled>Actualizar lista</button>
+            <p id="voice-status" class="hint" role="status" aria-live="polite">Consultando disponibilidad de voces…</p>
           </div>
-          <p id="original-volume-help" class="hint" hidden>
-            Chrome mantiene el audio directo. Ajusta el original en el reproductor de la pestaña compartida.
-          </p>
-
-          <p id="error" class="error" role="alert" hidden></p>
-
-          <p class="privacy">
-            El audio de la fuente que elijas se envía al servidor solo mientras la captura
-            está activa. No se graba ni se guarda audio.
-          </p>
-        </section>
-
-        <!-- Columna derecha: subtítulos traducidos -->
-        <section class="panel panel--captions panel--translated" aria-labelledby="trad-title">
-          <h2 class="panel__title" id="trad-title">Traducción (ES)</h2>
-          <div id="sub-translated" class="captions" aria-live="polite"></div>
         </section>
       </main>
     </div>
