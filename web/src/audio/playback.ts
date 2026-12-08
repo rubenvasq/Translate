@@ -88,6 +88,12 @@ export class AudioPlayback {
     // No aumenta la latencia base; solo recupera sincronía si la cola creció demasiado.
     const maxAheadSeconds = 3;
     if (this.nextTime - now > maxAheadSeconds) {
+      // Detén los bloques ya programados antes de reanclar el reloj. Si solo
+      // reajustáramos nextTime, el audio nuevo arrancaría en now+0.05 mientras
+      // los bloques anteriores siguen sonando en su horario original: se oirían
+      // dos voces superpuestas. Al pararlos, se recupera la sincronía sin solape.
+      for (const queuedNode of this.queued) queuedNode.stop();
+      this.queued.clear();
       this.nextTime = now + 0.05;
     }
     const startAt = this.nextTime > now ? this.nextTime : now + 0.03;

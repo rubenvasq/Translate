@@ -4,7 +4,7 @@
 
 En una videollamada de escritorio en Windows, el usuario habla en español por su micrófono físico y el otro participante escucha **solo la traducción al inglés en tiempo real**. La llamada selecciona como micrófono un dispositivo virtual propio llamado **Traductor de Voz**. El usuario sigue oyendo a los participantes por sus audífonos. La monitorización local del inglés traducido será opcional y estará desactivada al enviar a la llamada.
 
-**Decisión (2026-11-23):** se descarta el driver virtual propio. La instalación del driver con firma de prueba provocó un pantallazo azul (BSOD) y obligó a reactivar Secure Boot para arrancar. En su lugar el enrutamiento virtual se hace con **VB-CABLE (VB-Audio Virtual Cable)**, un cable de audio en modo usuario que no toca el kernel, no requiere testsigning ni desactivar Secure Boot, y no puede causar BSOD. Todo el árbol `driver/` queda como material histórico, fuera de la ruta de entrega.
+**Decisión (2026-11-23):** se descarta el driver virtual propio. La instalación del driver con firma de prueba provocó un pantallazo azul (BSOD) y obligó a reactivar Secure Boot para arrancar. En su lugar el enrutamiento virtual se hace con **VB-CABLE (VB-Audio Virtual Cable)**, un cable de audio en modo usuario que no toca el kernel, no requiere testsigning ni desactivar Secure Boot, y no puede causar BSOD. El árbol `driver/` (incluido su script de instalación que causó el BSOD) se eliminó de la rama; permanece accesible en el historial de Git como material histórico.
 
 ```text
 Micrófono físico → Chrome → Fastify → OpenAI Realtime
@@ -23,7 +23,7 @@ Instalación de VB-CABLE: descargar de https://vb-audio.com/Cable/, extraer y ej
 - El usuario confirmó una prueba real de micrófono con salida correcta en inglés tras repetir una frase clara. En una prueba anterior reportó unos **dos segundos de latencia percibida**. Falta medir el extremo remoto y el retraso añadido por el dispositivo virtual.
 - La verificación local pasó `npm.cmd run typecheck`, `npm.cmd run build`, una prueba simulada que programó voz en inglés con el micrófono todavía activo y una prueba de señalización WebSocket con `TRANSLATION_PROVIDER=mock` (`ready → start → capturing → transcript/translation → stopped`).
 - La web ya enumera las salidas. En modo llamada enruta automáticamente la traducción a «CABLE Input (VB-Audio Virtual Cable)» con `AudioContext.setSinkId()`, usa la entrada predeterminada del navegador como micrófono físico y rechaza «CABLE Output» como fuente para evitar un bucle.
-- El árbol `driver/` (puente PCM sobre SysVAD) queda como material histórico: compiló y se firmó para prueba, pero se descartó tras el BSOD. No interviene en la entrega ni en los criterios de aceptación.
+- El árbol `driver/` (puente PCM sobre SysVAD) se eliminó de la rama tras el BSOD; compiló y se firmó para prueba, pero no interviene en la entrega ni en los criterios de aceptación. Queda en el historial de Git como referencia.
 
 ## Interfaz: rediseño en pestañas (2026-11-24)
 
@@ -50,7 +50,7 @@ La UI se reorganizó en **tres pestañas de modo** en el centro del hero, para q
 | `server/src/providers/openai.ts` | OpenAI Realtime Translation. Convierte el PCM entre 16 y 24 kHz. |
 | `web/src/audio/playback.ts` | Reproduce PCM traducido por Web Audio. Programa bloques sucesivos, aplica volumen y silencio, y drena la cola al cerrar. |
 
-El borrador antiguo de Azure/Express sigue en el árbol fuera de los puntos de entrada activos. El frontend real carga `/src/main.ts`, y el servidor activo es `server/src/index.ts`. La salida `web/dist/` corresponde a la compilación de Vite del frontend activo.
+El borrador antiguo de Azure/Express (`web/src/ui/app.ts`, `web/src/translation/`, `web/src/types.ts`) se eliminó del árbol; estaba fuera de los puntos de entrada activos y queda en el historial de Git. El frontend real carga `/src/main.ts`, y el servidor activo es `server/src/index.ts`. La salida `web/dist/` corresponde a la compilación de Vite del frontend activo.
 
 ## Plan de implementación
 
@@ -60,7 +60,7 @@ El borrador antiguo de Azure/Express sigue en el árbol fuera de los puntos de e
 4. **Videollamada y medición · Pendiente.** Probar en una plataforma de escritorio con «CABLE Output» como micrófono y los audífonos como salida. Registrar versiones de Windows, Chrome y la aplicación, además de latencia, cortes y duplicados. La etapa termina cuando se cumplen los criterios de aceptación de abajo.
 5. **Distribución · Fuera del MVP.** Al no haber controlador propio no hay paquete ni firma de producción que preparar. La entrega es el código más las instrucciones de VB-CABLE y de las variables de entorno del servidor.
 
-**Material histórico (no entrega):** el búfer de `driver/src/pcm_bridge.h` pasó una prueba aislada con MSVC x64 (/W4 /WX) y su integración en SysVAD compiló con WDK. Base en `driver/.sysvad-local/` (ignorada por Git): Windows-driver-samples `d49bb7d72f3651952b2b6e4ad28d14fe2247eb69`, con WIL `3c00e7f1d8cf9930bbb8e5be3ef0df65c84e8928`. Los puntos de integración están documentados en [SYSVAD-EVALUATION.md](driver/docs/SYSVAD-EVALUATION.md#puntos-de-integración-en-wavert). Todo ese trabajo se conserva solo como referencia; no se instala ni se prueba en el MVP.
+**Material histórico (no entrega):** el búfer de `driver/src/pcm_bridge.h` pasó una prueba aislada con MSVC x64 (/W4 /WX) y su integración en SysVAD compiló con WDK. Base en `driver/.sysvad-local/` (ignorada por Git): Windows-driver-samples `d49bb7d72f3651952b2b6e4ad28d14fe2247eb69`, con WIL `3c00e7f1d8cf9930bbb8e5be3ef0df65c84e8928`. El árbol `driver/` (incluidos `pcm_bridge.h` y `docs/SYSVAD-EVALUATION.md` con los puntos de integración en WaveRT) se eliminó de la rama; consúltalo en el historial de Git. Todo ese trabajo se conserva solo como referencia; no se instala ni se prueba en el MVP.
 
 Validación pendiente en el equipo del usuario: instalar VB-CABLE, comprobar que aparecen «CABLE Input» y «CABLE Output», y ejecutar una llamada real con la pestaña «Ambos»: hablar en español, oír la traducción en inglés al otro participante y confirmar que no se cuela la voz física ni el retorno de la llamada. Después, desconectar «CABLE Input» durante una sesión y comprobar que el envío se detiene con un mensaje claro.
 
@@ -76,7 +76,7 @@ Validación pendiente en el equipo del usuario: instalar VB-CABLE, comprobar que
 
 - `npm.cmd run dev` inicia Vite en `http://localhost:5173` y Fastify en `http://localhost:8787`. `GET /health` informa el proveedor.
 - `OPENAI_API_KEY` vive en `server/.env`, ignorado por Git. `TRANSLATION_PROVIDER=mock` sirve para verificar señalización local con resultados marcados como simulados. El código y el handoff llevan solo nombres de variables.
-- Mantener separados los cambios de frontend, servidor y documentación. `driver/` es histórico y no debe tocarse para el MVP. Antes de editar, releer los archivos activos y revisar Git. Para pruebas con OpenAI, usar el proceso iniciado desde PowerShell si el entorno restringe la red saliente.
+- Mantener separados los cambios de frontend, servidor y documentación. El árbol `driver/` ya no está en la rama (es histórico, vive en el historial de Git) y no interviene en el MVP. Antes de editar, releer los archivos activos y revisar Git. Para pruebas con OpenAI, usar el proceso iniciado desde PowerShell si el entorno restringe la red saliente.
 
 ## Referencias
 

@@ -3,7 +3,7 @@ import type { ServerConfig } from '../config.js';
 import { OpenAIConnectionError } from '../providers/openai.js';
 import type { ProviderEvent, TranslationProvider, TranslationSession } from '../providers/types.js';
 
-const sampleRate = 16_000;
+const sampleRate = 24_000;
 
 export function handleConnection(
   socket: WebSocket,
@@ -56,7 +56,7 @@ export function handleConnection(
     const inbound = message.sourceLang === config.sourceLang && message.targetLang === config.targetLang;
     const outbound = message.sourceLang === config.targetLang && message.targetLang === config.sourceLang;
     if ((!inbound && !outbound) || message.sampleRate !== sampleRate) {
-      error('unsupported_session', 'Usa inglés ↔ español con audio PCM mono a 16 kHz.');
+      error('unsupported_session', 'Usa inglés ↔ español con audio PCM mono a 24 kHz.');
       return;
     }
     const requestedVoice = message.voiceId;
@@ -73,7 +73,7 @@ export function handleConnection(
       if (closed || current !== generation) return;
       if (event.type === 'audio') {
         if (event.sampleRate === sampleRate && socket.readyState === socket.OPEN) socket.send(event.pcm);
-        else if (event.sampleRate !== sampleRate) error('unsupported_audio', 'El audio traducido debe estar a 16 kHz.');
+        else if (event.sampleRate !== sampleRate) error('unsupported_audio', 'El audio traducido debe estar a 24 kHz.');
       } else {
         send(event);
       }

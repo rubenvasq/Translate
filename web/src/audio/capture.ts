@@ -3,12 +3,16 @@
  *
  * Usa getDisplayMedia pidiendo audio. El usuario debe elegir una pestaña y
  * marcar "Compartir audio de la pestaña". Convertimos el audio a PCM 16-bit
- * mono a 16 kHz y entregamos cada bloque mediante el callback `onPcm`.
+ * mono a 24 kHz y entregamos cada bloque mediante el callback `onPcm`.
+ *
+ * 24 kHz es la frecuencia nativa de OpenAI Realtime y de la síntesis de
+ * ElevenLabs, así que capturar y reproducir a 24 kHz evita cualquier
+ * reconversión en el servidor (el AudioContext resamplea con buena calidad).
  *
  * No graba ni almacena audio: solo transforma y reenvía en vivo.
  */
 
-export const CAPTURE_SAMPLE_RATE = 16000;
+export const CAPTURE_SAMPLE_RATE = 24000;
 
 export interface AudioCapture {
   stop(): void;

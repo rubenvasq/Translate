@@ -1,6 +1,6 @@
 /**
  * AudioWorkletProcessor que reenvía bloques de audio mono (Float32) al hilo
- * principal. El AudioContext ya resamplea a la frecuencia deseada (16 kHz),
+ * principal. El AudioContext ya resamplea a la frecuencia deseada (24 kHz),
  * así que aquí solo copiamos las muestras del primer canal.
  */
 class PcmForwarder extends AudioWorkletProcessor {

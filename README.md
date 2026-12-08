@@ -1,6 +1,6 @@
 # Traductor de voz en tiempo real
 
-MVP local para Chrome en Windows. El alcance funcional es inglés de Estados Unidos a español, con subtítulos en ambos idiomas, voz predeterminada y controles de reproducción. El adaptador OpenAI Realtime se activa cuando agregas una clave de API. Sin una clave ni un proveedor explícito, la interfaz informa el estado pendiente y mantiene la captura desactivada.
+MVP local para Chrome en Windows. El alcance funcional es traducción de voz en tiempo real entre inglés de Estados Unidos y español **en ambos sentidos** (inglés ↔ español), con subtítulos en ambos idiomas, voz predeterminada y controles de reproducción. El adaptador OpenAI Realtime se activa cuando agregas una clave de API. Sin una clave ni un proveedor explícito, la interfaz informa el estado pendiente y mantiene la captura desactivada.
 
 ## Arranque local
 
@@ -21,7 +21,7 @@ Abre `http://localhost:5173`. El servidor local publica `http://localhost:8787/h
 | `OPENAI_API_KEY` | Clave de un proyecto con acceso a `gpt-realtime-translate`. Configúrala solo en el servidor. |
 | `VITE_SERVER_URL` | `http://localhost:8787`. URL pública del servidor. Ajusta `web/.env` si cambias de puerto. |
 
-Puedes copiar `server/.env.example` a `server/.env` y `web/.env.example` a `web/.env` para personalizar el arranque. El entorno del proceso tiene prioridad sobre `server/.env` y el `.env` de la raíz. Las credenciales se leen únicamente en el servidor.
+Puedes copiar `server/.env.example` a `server/.env` y `web/.env.example` a `web/.env` para personalizar el arranque. El servidor lee, en orden de prioridad, las variables del entorno del proceso, luego `server/.env`, luego `.env.local` de la raíz (donde la CLI de ElevenLabs guarda su clave) y por último el `.env` de la raíz. Un valor **vacío** (por ejemplo el placeholder `ELEVENLABS_API_KEY=` de `.env.example`) no cuenta como definido: no tapa una clave real presente en otro archivo. Las credenciales se leen únicamente en el servidor.
 
 ## Voz propia y modo llamada
 
@@ -52,9 +52,9 @@ Chrome captura el micrófono o la pestaña elegida → AudioWorklet emite PCM �
 
 | Área y archivos | Contrato |
 | --- | --- |
-| Captura · `web/src/audio/capture.ts` y `web/public/pcm-worklet.js` | `startCapture(onPcm, onEnded)` se invoca desde el clic y devuelve `stop()`. El PCM es mono, firmado, 16 bits little-endian a 16 kHz. |
-| Transporte · `web/src/net/client.ts`, `server/src/ws/session.ts` | `GET /health` anuncia el proveedor y disponibilidad real. `/ws` emite `ready` seguido de `start` del cliente con `sourceLang=en-US`, `targetLang=es-ES`, `sampleRate=16000`. El cliente envía binarios después del estado `capturing`. |
-| Proveedor · `server/src/providers/` | `TranslationProvider.createSession(config, onEvent)` devuelve `pushAudio(Buffer)` y `close()`. Publica `transcript`, `translation`, `audio` o `error`. La salida PCM tiene el mismo formato y frecuencia que la entrada. El adaptador OpenAI convierte a 24 kHz para la API Realtime y devuelve el audio traducido a 16 kHz. |
+| Captura · `web/src/audio/capture.ts` y `web/public/pcm-worklet.js` | `startCapture(onPcm, onEnded)` se invoca desde el clic y devuelve `stop()`. El PCM es mono, firmado, 16 bits little-endian a 24 kHz. |
+| Transporte · `web/src/net/client.ts`, `server/src/ws/session.ts` | `GET /health` anuncia el proveedor y disponibilidad real. `/ws` emite `ready` seguido de `start` del cliente con `sourceLang`/`targetLang` en cualquiera de los dos sentidos (`en-US`↔`es-ES`) y `sampleRate=24000`. El cliente envía binarios después del estado `capturing`. |
+| Proveedor · `server/src/providers/` | `TranslationProvider.createSession(config, onEvent)` devuelve `pushAudio(Buffer)` y `close()`. Publica `transcript`, `translation`, `audio` o `error`. La salida PCM tiene el mismo formato y frecuencia que la entrada. El adaptador OpenAI usa 24 kHz de extremo a extremo —la frecuencia nativa de la API Realtime y de la síntesis de ElevenLabs— sin reconversión. |
 | Reproducción · `web/src/audio/playback.ts` | `AudioPlayback` recibe PCM, respeta volumen y silencio y libera el contexto al cerrar. |
 | Presentación · `web/src/main.ts`, `web/index.html`, estilos | Presenta conexión, error, captura y ambas columnas. Coordina inicio, cierre y recursos. |
 | Arranque · `server/src/index.ts`, `server/src/config.ts`, manifiesto raíz | Carga configuración, valida el origen WebSocket y mantiene el servidor en loopback. |
@@ -65,9 +65,13 @@ Cada contribución se limita a un área de la tabla. Cambios a formatos, mensaje
 
 ## Plan y aceptación
 
-1. **Base local.** `npm.cmd run typecheck` y `npm.cmd run build` pasan. El arranque sin proveedor informa el estado pendiente y no inicia captura.
+1. **Base local.** `npm.cmd run typecheck`, `npm.cmd run build` y `npm.cmd test` pasan. Las pruebas (`server/test/`, con el runner integrado de Node y el proveedor `mock`) cubren la señalización WebSocket a 24 kHz en ambos sentidos, el rechazo de frecuencias no admitidas, la validación de origen y las cabeceras de seguridad. CI (GitHub Actions, `.github/workflows/ci.yml`) ejecuta estos tres pasos en cada push y pull request. El arranque sin proveedor informa el estado pendiente y no inicia captura.
 2. **Captura y cierre.** En Chrome, una pestaña con pista de audio es aceptada y el permiso denegado, otra superficie y la falta de audio tienen errores legibles. Detener desde la aplicación, Chrome o una desconexión libera las pistas.
-3. **Proveedor real.** Con credenciales válidas deben verse ambos subtítulos: en **Micrófono**, oírse la voz en inglés; en **Escuchar**, la voz en español. El volumen y el silencio se aplican a la salida local.
+3. **Proveedor real.** Con credenciales válidas deben verse ambos subtítulos. En **Micrófono**, tu voz en español se traduce al inglés y se enruta a `CABLE Input` para la llamada: **no la oyes tú**, la recibe la otra persona. En **Escuchar**, la traducción al español se reproduce en tu salida local. El volumen y el silencio se aplican a la salida local.
 4. **Prueba integrada.** Validar ambos subtítulos y el cierre en Chrome con audífonos; en **Ambos**, comprobar además que la videollamada recibe solo la traducción por `CABLE Output`. El modo simulado solo permite comprobar señalización y paso de audio.
 
-El punto de entrada del workspace es `web/src/main.ts` y el servidor activo es `server/src/index.ts`. El borrador anterior de Express/Azure permanece en el árbol como referencia y está fuera de los puntos de entrada y de la compilación activa.
+El punto de entrada del workspace es `web/src/main.ts` y el servidor activo es `server/src/index.ts`. El borrador anterior de Express/Azure se eliminó del árbol (queda en el historial de Git).
+
+## Licencia
+
+Publicado bajo la licencia [MIT](LICENSE).

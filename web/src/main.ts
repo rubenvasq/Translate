@@ -119,6 +119,20 @@ function clearConnectWatchdog(): void {
   connectWatchdog = undefined;
 }
 
+// Arranca (o reinicia) el vigilante de captura. En modo «Ambos» se captura la
+// pestaña y luego el micrófono por separado; hay que rearmarlo entre ambos para
+// que un permiso de micrófono colgado tras obtener la pestaña siga detectándose.
+function armConnectWatchdog(): void {
+  clearTimeout(connectWatchdog);
+  connectWatchdog = setTimeout(() => {
+    if (!primary) return;
+    console.warn('[traductor] la captura no arrancó en 20 s; se cancela.');
+    showError('No se pudo iniciar. Revisa que diste permiso de micrófono o de compartir pestaña (con su audio) y vuelve a intentarlo. Si el problema sigue, abre la consola del navegador.');
+    incoming?.close();
+    primary?.close();
+  }, 20000);
+}
+
 function setConnection(state: 'off' | 'connecting' | 'on', text: string): void {
   connDot.className = `status__dot status__dot--${state === 'on' ? 'on' : state === 'connecting' ? 'connecting' : 'off'}`;
   const chip = connDot.parentElement;
@@ -318,14 +332,7 @@ async function start(): Promise<void> {
   subOriginal.replaceChildren();
   subTranslated.replaceChildren();
   setConnection('connecting', 'Conectando…');
-  clearTimeout(connectWatchdog);
-  connectWatchdog = setTimeout(() => {
-    if (!primary) return;
-    console.warn('[traductor] la captura no arrancó en 20 s; se cancela.');
-    showError('No se pudo iniciar. Revisa que diste permiso de micrófono o de compartir pestaña (con su audio) y vuelve a intentarlo. Si el problema sigue, abre la consola del navegador.');
-    incoming?.close();
-    primary?.close();
-  }, 20000);
+  armConnectWatchdog();
 
   try {
     let microphoneReady = false;
@@ -433,9 +440,13 @@ async function start(): Promise<void> {
     primary = current;
     updatePrimaryVolume();
     const startMuted = btnMute.getAttribute('aria-pressed') === 'true';
-    (incoming ?? current).playback.setMuted(startMuted);
-    // Silenciar también pausa el envío de audio para no gastar API mientras tanto.
-    (incoming ?? current).setPaused(startMuted);
+    // Aplica el silencio a AMBAS direcciones: en modo «Ambos» pausar debe
+    // detener también tu voz saliente (no solo lo que escuchas). Silenciar
+    // pausa además el envío de audio para no gastar API mientras tanto.
+    for (const session of [current, incoming]) {
+      session?.playback.setMuted(startMuted);
+      session?.setPaused(startMuted);
+    }
     const listener = incoming;
     if (listener) {
       void listener.playback.resume().catch(() => {
@@ -481,6 +492,10 @@ async function start(): Promise<void> {
       });
     }, desktopSource || undefined);
     if (primary !== current || stopping) return;
+    // La pestaña ya limpió el vigilante al obtener su pista; rearmarlo para que
+    // cubra el permiso del micrófono que se pide a continuación (bug: antes un
+    // micrófono colgado tras la pestaña quedaba sin detectar en modo «Ambos»).
+    if (wantsIncoming) armConnectWatchdog();
     void current.start(wantsCallMode || routeMicToCable ? async (shared) => {
       const devices = await navigator.mediaDevices.enumerateDevices();
       const outputs = devices.filter(device =>
@@ -543,6 +558,11 @@ desktopDetect.addEventListener('click', async () => {
 sendOriginal.addEventListener('change', () => {
   if (sendOriginal.disabled || !primary) return;
   primary.playback.setSendingOriginal(sendOriginal.checked);
+  // Al enviar tu voz en español directa, la traducción no se usa: pausa el
+  // envío al servidor para no gastar cuota de OpenAI/ElevenLabs sintetizando
+  // audio que se descarta. Se mantiene pausado si además está silenciado.
+  const muted = btnMute.getAttribute('aria-pressed') === 'true';
+  primary.setPaused(sendOriginal.checked || muted);
   callSendStatus.textContent = sendOriginal.checked ? 'Enviando en español · Micrófono directo' : translatedSendStatus;
   $('trad-title').textContent = sendOriginal.checked ? 'Traducción de tu voz (EN)' : 'Lo que envías (EN)';
 });
@@ -596,10 +616,14 @@ btnMute.addEventListener('click', () => {
   const muted = btnMute.getAttribute('aria-pressed') !== 'true';
   btnMute.setAttribute('aria-pressed', String(muted));
   btnMute.textContent = muted ? 'Reanudar traducción' : 'Pausar traducción';
-  const target = incoming ?? primary;
-  target?.playback.setMuted(muted);
-  // Pausa/reanuda el envío de audio al servidor para no gastar API en pausa.
-  target?.setPaused(muted);
+  // Pausar afecta a AMBAS direcciones: en modo «Ambos» detiene lo que escuchas
+  // y también tu voz saliente hacia la llamada (antes tu voz se seguía
+  // traduciendo y enviando). Silenciar pausa además el envío al servidor para
+  // no gastar API. La dirección saliente sigue pausada si envías tu voz directa.
+  primary?.playback.setMuted(muted);
+  incoming?.playback.setMuted(muted);
+  primary?.setPaused(muted || sendOriginal.checked);
+  incoming?.setPaused(muted);
 });
 
 volume.addEventListener('input', updatePrimaryVolume);

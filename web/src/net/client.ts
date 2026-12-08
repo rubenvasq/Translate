@@ -75,9 +75,10 @@ export class TranslationClient {
 
   sendAudio(pcm: Int16Array): void {
     if (this.ws?.readyState !== WebSocket.OPEN) return;
-    // ~6 s de backlog a 16 kHz mono PCM16. Umbral más tolerante para jitter/red
-    // sin permitir crecimiento ilimitado; evita cortes espurios en frases largas.
-    if (this.ws.bufferedAmount > 192_000) {
+    // ~6 s de backlog a 24 kHz mono PCM16 (48 000 B/s). Umbral tolerante para
+    // jitter/red sin permitir crecimiento ilimitado; evita cortes espurios en
+    // frases largas.
+    if (this.ws.bufferedAmount > 288_000) {
       this.events.onError?.('capture_backlog', 'La conexión no puede enviar el audio al ritmo de la captura.');
       return;
     }

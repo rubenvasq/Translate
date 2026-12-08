@@ -45,7 +45,13 @@ export class AudioTranslationSession {
       },
       onTranscript: (text, final) => { if (!this.closed) events.onOriginal(text, final); },
       onTranslation: (_original, text, final) => { if (!this.closed) events.onTranslation(text, final); },
-      onAudio: pcm => { if (!this.closed) this.playback.enqueue(pcm); },
+      onAudio: pcm => {
+        if (this.closed) return;
+        this.playback.enqueue(pcm);
+        // Mientras llega audio del final, el servidor sigue vivo: reinicia el
+        // vigilante para no cortar una cola larga que se emite en tiempo real.
+        if (this.finishing) this.armFinishWatchdog();
+      },
       onError: (_code, message) => {
         if (this.finishing && !this.closed) events.onError(message);
         else this.fail(message);
@@ -105,6 +111,17 @@ export class AudioTranslationSession {
       this.close();
       return;
     }
+    this.armFinishWatchdog();
+  }
+
+  /**
+   * Vigila la fase de cierre: si pasan 8 s sin recibir nada del servidor
+   * (ni audio del final ni la confirmación «stopped»), fuerza el drenado. Se
+   * reinicia con cada bloque de audio entrante, así que una cola larga emitida
+   * en tiempo real no se corta; solo salta un silencio real de 8 s.
+   */
+  private armFinishWatchdog(): void {
+    clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.events.onError('El servidor no confirmó el final de la traducción.');
       void this.drain();

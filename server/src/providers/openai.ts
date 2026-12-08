@@ -9,35 +9,7 @@ const Socket = createRequire(import.meta.url)('ws') as new (
 ) => WebSocket;
 
 const endpoint = 'wss://api.openai.com/v1/realtime/translations?model=gpt-realtime-translate';
-const frameBytes = 9600; // 200 ms at 24 kHz, PCM16 mono.
-
-function pcmConverter(up: boolean): (chunk: Buffer) => Buffer {
-  let remainder = Buffer.alloc(0);
-  const inputBytes = up ? 4 : 6;
-  const outputBytes = up ? 6 : 4;
-  return chunk => {
-    const input = remainder.length ? Buffer.concat([remainder, chunk]) : chunk;
-    const groups = Math.floor(input.length / inputBytes);
-    const output = Buffer.allocUnsafe(groups * outputBytes);
-    for (let group = 0; group < groups; group++) {
-      const i = group * inputBytes;
-      const o = group * outputBytes;
-      const a = input.readInt16LE(i);
-      const b = input.readInt16LE(i + 2);
-      if (up) {
-        output.writeInt16LE(a, o);
-        output.writeInt16LE(Math.round((a + b) / 2), o + 2);
-        output.writeInt16LE(b, o + 4);
-      } else {
-        const c = input.readInt16LE(i + 4);
-        output.writeInt16LE(Math.round((2 * a + b) / 3), o);
-        output.writeInt16LE(Math.round((b + 2 * c) / 3), o + 2);
-      }
-    }
-    remainder = Buffer.from(input.subarray(groups * inputBytes));
-    return output;
-  };
-}
+const frameBytes = 9600; // 200 ms a 24 kHz, PCM16 mono.
 
 export class OpenAIConnectionError extends Error {}
 
@@ -49,8 +21,6 @@ export function createOpenAIProvider(apiKey: string, elevenLabsKey?: string): Tr
         headers: { Authorization: 'Bearer ' + apiKey },
         handshakeTimeout: 10_000,
       });
-      const upsample = pcmConverter(true);
-      const downsample = pcmConverter(false);
       const targetLanguage = config.targetLang.split('-')[0];
       const voice = elevenLabsKey && config.voiceId
         ? createVoiceStream({ apiKey: elevenLabsKey, voiceId: config.voiceId }, targetLanguage, onEvent)
@@ -109,10 +79,11 @@ export function createOpenAIProvider(apiKey: string, elevenLabsKey?: string): Tr
         pushAudio(chunk) {
           if (closing || socket.readyState !== socket.OPEN) return;
           if (socket.bufferedAmount > 256_000) throw new Error('OpenAI no puede recibir audio al ritmo de la captura.');
-          const converted = upsample(chunk);
+          // El audio ya llega a 24 kHz (frecuencia nativa de OpenAI); solo se
+          // agrupa en tramas de 200 ms para reducir el número de mensajes.
           let offset = 0;
-          while (offset < converted.length) {
-            const copied = converted.copy(frame, used, offset, offset + frame.length - used);
+          while (offset < chunk.length) {
+            const copied = chunk.copy(frame, used, offset, offset + frame.length - used);
             offset += copied;
             used += copied;
             if (used === frame.length) {
@@ -204,7 +175,9 @@ export function createOpenAIProvider(apiKey: string, elevenLabsKey?: string): Tr
                 fail('OpenAI devolvió un formato de audio inesperado.');
                 return;
               }
-              const pcm = downsample(Buffer.from(event.delta, 'base64'));
+              // OpenAI ya devuelve 24 kHz, la misma frecuencia que reproduce el
+              // cliente: se reenvía tal cual, sin reconversión.
+              const pcm = Buffer.from(event.delta, 'base64');
               if (pcm.length) result = { type: 'audio', pcm, sampleRate: config.sampleRate };
             }
             if (result) onEvent(result);

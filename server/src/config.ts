@@ -1,9 +1,28 @@
-import dotenv from 'dotenv';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import dotenv from 'dotenv';
 
-dotenv.config({ path: fileURLToPath(new URL('../.env', import.meta.url)) });
-dotenv.config({ path: fileURLToPath(new URL('../../.env.local', import.meta.url)) });
-dotenv.config({ path: fileURLToPath(new URL('../../.env', import.meta.url)) });
+// Carga los .env con prioridad "el primer archivo gana", pero IGNORANDO los
+// valores vacíos (placeholders como `ELEVENLABS_API_KEY=` de .env.example). Con
+// `dotenv.config` por defecto, un placeholder vacío en server/.env quedaba
+// definido y tapaba la clave real que la CLI escribe en .env.local; aquí un
+// valor vacío no cuenta como definido. Las variables ya presentes en el entorno
+// (no vacías) mantienen la máxima prioridad.
+const envFiles = ['../.env', '../../.env.local', '../../.env'];
+for (const relative of envFiles) {
+  let parsed: Record<string, string>;
+  try {
+    parsed = dotenv.parse(readFileSync(fileURLToPath(new URL(relative, import.meta.url))));
+  } catch {
+    continue; // El archivo no existe: se omite.
+  }
+  for (const [key, value] of Object.entries(parsed)) {
+    if (value.trim() === '') continue;
+    const current = process.env[key];
+    if (current !== undefined && current.trim() !== '') continue;
+    process.env[key] = value;
+  }
+}
 
 export interface ServerConfig {
   port: number;
