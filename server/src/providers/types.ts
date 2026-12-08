@@ -12,7 +12,7 @@
 export interface SessionConfig {
   sourceLang: string; // BCP-47, p.ej. "en-US"
   targetLang: string; // BCP-47, p.ej. "es-ES"
-  sampleRate: number; // Hz del audio PCM entrante, p.ej. 16000
+  sampleRate: number; // Hz del audio PCM entrante, p.ej. 24000
   voiceId?: string;
 }
 

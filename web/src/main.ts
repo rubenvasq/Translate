@@ -415,6 +415,7 @@ async function start(): Promise<void> {
       onOriginal: (text, final) => { if (!wantsCallMode) appendCaption(subOriginal, text, final); },
       onTranslation: (text, final) => appendCaption(subTranslated, text, final),
       onError: showError,
+      onWarning: showError,
       onEnd: () => endDirection('microphone'),
     }, input === 'microphone' ? selectedVoice() : null, input === 'microphone' || audioLanguage.value === 'en');
     if (wantsIncoming) {
@@ -434,6 +435,7 @@ async function start(): Promise<void> {
         onOriginal() {},
         onTranslation: (text, final) => appendCaption(subOriginal, text, final),
         onError: message => showError(`Audio de la llamada: ${message}`),
+        onWarning: message => showError(`Audio de la llamada: ${message}`),
         onEnd: () => endDirection('tab'),
       });
     }
