@@ -12,6 +12,7 @@
 export class AudioPlayback {
   private ctx: AudioContext;
   private gain: GainNode;
+  private originalGain: GainNode;
   private nextTime = 0;
   private tail: Promise<void> = Promise.resolve();
   private finishTail?: () => void;
@@ -22,10 +23,18 @@ export class AudioPlayback {
   private sendingOriginal = false;
   private readonly queued = new Set<AudioBufferSourceNode>();
 
-  constructor(private readonly sampleRate: number) {
+  constructor(
+    private readonly sampleRate: number,
+    private readonly onDrop?: (droppedSeconds: number) => void,
+  ) {
     this.ctx = new AudioContext({ sampleRate });
     this.gain = this.ctx.createGain();
     this.gain.connect(this.ctx.destination);
+    // Ganancia independiente para la voz directa ("Enviar en español"), de modo
+    // que el silencio la afecte sin que el volumen de la traducción la altere.
+    this.originalGain = this.ctx.createGain();
+    this.originalGain.connect(this.ctx.destination);
+    this.applyGain();
   }
 
   static isOutputSelectionSupported(): boolean {
@@ -65,10 +74,11 @@ export class AudioPlayback {
     if (enabled) {
       this.gain.disconnect(this.ctx.destination);
       for (const node of this.queued) node.stop();
+      this.queued.clear();
       this.nextTime = 0;
-      source.connect(this.ctx.destination);
+      source.connect(this.originalGain);
     } else {
-      source.disconnect(this.ctx.destination);
+      source.disconnect(this.originalGain);
       this.gain.connect(this.ctx.destination);
     }
   }
@@ -84,10 +94,12 @@ export class AudioPlayback {
     node.connect(this.gain);
 
     const now = this.ctx.currentTime;
-    // Limita el adelanto para evitar deriva acumulada en frases largas o tras stalls.
-    // No aumenta la latencia base; solo recupera sincronía si la cola creció demasiado.
-    const maxAheadSeconds = 3;
+    // Programa siempre en secuencia (sin superponer). Solo ante un retraso real
+    // muy grande se descarta audio ya encolado para recuperar sincronía; el tope
+    // es alto (>=15 s) para no cortar ráfagas normales, y se avisa al usuario.
+    const maxAheadSeconds = 15;
     if (this.nextTime - now > maxAheadSeconds) {
+      const droppedSeconds = this.nextTime - now;
       // Detén los bloques ya programados antes de reanclar el reloj. Si solo
       // reajustáramos nextTime, el audio nuevo arrancaría en now+0.05 mientras
       // los bloques anteriores siguen sonando en su horario original: se oirían
@@ -95,6 +107,7 @@ export class AudioPlayback {
       for (const queuedNode of this.queued) queuedNode.stop();
       this.queued.clear();
       this.nextTime = now + 0.05;
+      this.onDrop?.(droppedSeconds);
     }
     const startAt = this.nextTime > now ? this.nextTime : now + 0.03;
     this.tail = new Promise<void>(resolve => {
@@ -126,6 +139,7 @@ export class AudioPlayback {
 
   private applyGain(): void {
     this.gain.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.01);
+    this.originalGain.gain.setTargetAtTime(this.muted ? 0 : 1, this.ctx.currentTime, 0.01);
   }
 
   async close(): Promise<void> {

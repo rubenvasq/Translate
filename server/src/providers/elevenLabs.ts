@@ -1,4 +1,4 @@
-import type { ProviderEvent } from './types.js';
+﻿import type { ProviderEvent } from './types.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ElevenLabsClient, ElevenLabsError } from '@elevenlabs/elevenlabs-js';
 
@@ -7,32 +7,139 @@ export interface ElevenLabsVoice {
   voiceId: string;
 }
 
+export interface ElevenLikeStream {
+  getReader(): {
+    read(): Promise<{ done: boolean; value?: Uint8Array }>;
+    releaseLock(): void;
+  };
+}
+
+export interface ElevenLikeClient {
+  textToSpeech: {
+    stream(
+      voiceId: string,
+      options: Record<string, unknown>,
+      requestOptions?: Record<string, unknown>,
+    ): Promise<ElevenLikeStream>;
+  };
+}
+
+export interface VoiceStreamDeps {
+  client?: ElevenLikeClient;
+  now?: () => number;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  inactivityMs?: number;
+}
+
 const sampleRate = 24_000;
 const phraseLength = 160;
 const pauseMs = 550;
 const packetBytes = 9600; // 200 ms de PCM16 mono a 24 kHz.
-const maxAheadMs = 8_000; // Cuánto puede adelantarse la síntesis a la reproducción (acota la memoria).
+const maxAheadMs = 8_000; // Cuánto puede adelantarse el audio (cola + emitido sin reproducir).
 
-export function createVoiceStream(voice: ElevenLabsVoice, language: string, onEvent: (event: ProviderEvent) => void) {
-  const client = new ElevenLabsClient({ apiKey: voice.apiKey });
+function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  return delay(ms, undefined, signal ? { signal } : undefined);
+}
+
+export function createVoiceStream(
+  voice: ElevenLabsVoice,
+  language: string,
+  onEvent: (event: ProviderEvent) => void,
+  deps: VoiceStreamDeps = {},
+) {
+  const client = deps.client ?? (new ElevenLabsClient({ apiKey: voice.apiKey }) as unknown as ElevenLikeClient);
+  const now = deps.now ?? (() => performance.now());
+  const sleep = deps.sleep ?? defaultSleep;
+  const inactivityMs = deps.inactivityMs ?? 15_000;
   const controller = new AbortController();
+
   let text = '';
   let previousText = '';
   let playbackEnd = 0;
-  let synth = Promise.resolve();    // cadena de síntesis (mantiene el orden y previousText).
-  let playback = Promise.resolve(); // cadena de reproducción (ritmo en tiempo real).
+  let queuedMs = 0;
+  let lastActivityAt = now();
   let pause: ReturnType<typeof setTimeout> | undefined;
+  let downloadChain = Promise.resolve();
+  let emitter: Promise<void> | null = null;
+  let wakeEmitter: (() => void) | null = null;
+  let downloadsPending = 0;
+  let allTextEnqueued = false;
+  let finishResolver: (() => void) | null = null;
+  let finishRejecter: ((error: unknown) => void) | null = null;
+
+  const packetQueue: Buffer[] = [];
+
+  function touch() {
+    lastActivityAt = now();
+  }
+
+  function aheadMs(): number {
+    return queuedMs + Math.max(0, playbackEnd - now());
+  }
 
   function abort() {
     clearTimeout(pause);
     text = '';
     controller.abort();
+    wakeEmitter?.();
   }
 
   function fail(message: string) {
     if (controller.signal.aborted) return;
+    const error = new Error(message);
     abort();
+    finishRejecter?.(error);
     onEvent({ type: 'error', code: 'elevenlabs_voice_failed', message });
+  }
+
+  function signalDone() {
+    if (downloadsPending === 0 && allTextEnqueued && packetQueue.length === 0 && !controller.signal.aborted) {
+      finishResolver?.();
+    }
+  }
+
+  function ensureEmitter() {
+    if (emitter) return;
+    emitter = (async () => {
+      while (!controller.signal.aborted) {
+        if (packetQueue.length === 0) {
+          if (downloadsPending === 0 && allTextEnqueued) return;
+          await new Promise<void>(resolve => { wakeEmitter = resolve; });
+          wakeEmitter = null;
+          continue;
+        }
+        const packet = packetQueue.shift()!;
+        const packetMs = packet.length / (2 * sampleRate) * 1000;
+        queuedMs -= packetMs;
+        const ahead = playbackEnd - now() - 750;
+        if (ahead > 0) await sleep(ahead, controller.signal);
+        if (controller.signal.aborted) return;
+        onEvent({ type: 'audio', pcm: packet, sampleRate });
+        playbackEnd = Math.max(playbackEnd, now()) + packetMs;
+        touch();
+        signalDone();
+      }
+    })().catch((error: unknown) => {
+      if (controller.signal.aborted) return;
+      fail(error instanceof Error ? error.message : 'No se pudo reproducir el audio de ElevenLabs.');
+    });
+  }
+
+  async function readWithInactivityTimeout(reader: { read(): Promise<{ done: boolean; value?: Uint8Array }> }) {
+    const ac = new AbortController();
+    const onAbort = () => ac.abort();
+    controller.signal.addEventListener('abort', onAbort, { once: true });
+    const timeout = sleep(inactivityMs, ac.signal).then(() => {
+      throw new Error('inactivity_timeout');
+    });
+    timeout.catch(() => {});
+    try {
+      return await Promise.race([reader.read(), timeout]);
+    } finally {
+      ac.abort();
+      controller.signal.removeEventListener('abort', onAbort);
+    }
   }
 
   function enqueue(end: number) {
@@ -40,78 +147,81 @@ export function createVoiceStream(voice: ElevenLabsVoice, language: string, onEv
     text = text.slice(end).trimStart();
     if (!phrase || controller.signal.aborted) return;
 
-    // La cadena `synth` solo serializa la apertura de peticiones TTS (para
-    // mantener el orden y `previousText`). El stream se consume y se emite en
-    // la cadena `playback`, a medida que llegan los bytes, sin esperar a
-    // descargar la frase completa: así el primer audio suena antes.
-    synth = synth.then(async () => {
+    downloadsPending++;
+    downloadChain = downloadChain.then(async () => {
       if (controller.signal.aborted) return;
-      // No te adelantes demasiado a la reproducción: acota el audio en memoria
-      // sin cortar la voz en textos largos (la reproducción va en tiempo real).
-      while (!controller.signal.aborted && playbackEnd - performance.now() > maxAheadMs) {
-        await delay(200, undefined, { signal: controller.signal }).catch(() => {});
+      // No pidas la siguiente frase mientras el adelanto (cola + emitido sin reproducir) supere el tope.
+      while (!controller.signal.aborted && aheadMs() > maxAheadMs) {
+        await sleep(200, controller.signal).catch(() => {});
       }
       if (controller.signal.aborted) return;
 
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]);
-      const audio = await client.textToSpeech.stream(voice.voiceId, {
-        text: phrase,
-        modelId: 'eleven_flash_v2_5',
-        languageCode: language,
-        previousText: previousText || undefined,
-        outputFormat: 'pcm_24000',
-      }, { abortSignal: signal, maxRetries: 0 });
+      const openTimeout = new AbortController();
+      const onOpenAbort = () => openTimeout.abort();
+      controller.signal.addEventListener('abort', onOpenAbort, { once: true });
+      const openTimer = sleep(inactivityMs, openTimeout.signal).then(() => { throw new Error('inactivity_timeout'); });
+      openTimer.catch(() => {});
+      let audio: ElevenLikeStream;
+      try {
+        audio = await Promise.race([
+          client.textToSpeech.stream(voice.voiceId, {
+            text: phrase,
+            modelId: 'eleven_flash_v2_5',
+            languageCode: language,
+            previousText: previousText || undefined,
+            outputFormat: 'pcm_24000',
+          }, { abortSignal: controller.signal, maxRetries: 0 }),
+          openTimer,
+        ]);
+      } finally {
+        openTimeout.abort();
+        controller.signal.removeEventListener('abort', onOpenAbort);
+      }
       previousText = phrase;
+      ensureEmitter();
 
-      // Encadena la reproducción de ESTA frase tras la anterior (orden), pero
-      // leyendo el stream a medida que llega y emitiendo cada paquete al ritmo
-      // real. Los límites de los bloques HTTP pueden caer entre los bytes de
-      // una muestra, por eso se arrastra `remainder`.
-      playback = playback.then(async () => {
-        let remainder = Buffer.alloc(0);
-        let produced = false;
-        const reader = audio.getReader();
-        const emit = async (packet: Buffer) => {
-          const ahead = playbackEnd - performance.now() - 750;
-          if (ahead > 0) await delay(ahead, undefined, { signal: controller.signal });
-          if (controller.signal.aborted) return;
-          onEvent({ type: 'audio', pcm: packet, sampleRate });
-          produced = true;
-          playbackEnd = Math.max(playbackEnd, performance.now()) + packet.length / (2 * sampleRate) * 1000;
-        };
-        try {
-          while (!controller.signal.aborted) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            const pcm = remainder.length ? Buffer.concat([remainder, value]) : Buffer.from(value);
-            const evenLength = pcm.length - pcm.length % 2;
-            remainder = Buffer.from(pcm.subarray(evenLength));
-            for (let offset = 0; offset < evenLength; offset += packetBytes) {
-              await emit(Buffer.from(pcm.subarray(offset, Math.min(offset + packetBytes, evenLength))));
-              if (controller.signal.aborted) return;
-            }
+      // Descarga inmediata del stream (sin esperar a la emisión) a una cola de paquetes.
+      let remainder = Buffer.alloc(0);
+      let produced = false;
+      const reader = audio.getReader();
+      try {
+        while (!controller.signal.aborted) {
+          const { done, value } = await readWithInactivityTimeout(reader);
+          if (done) break;
+          if (!value) continue;
+          touch();
+          const pcm = remainder.length ? Buffer.concat([remainder, value]) : Buffer.from(value);
+          const evenLength = pcm.length - pcm.length % 2;
+          remainder = Buffer.from(pcm.subarray(evenLength));
+          for (let offset = 0; offset < evenLength; offset += packetBytes) {
+            const packet = Buffer.from(pcm.subarray(offset, Math.min(offset + packetBytes, evenLength)));
+            packetQueue.push(packet);
+            queuedMs += packet.length / (2 * sampleRate) * 1000;
+            produced = true;
           }
-          if (controller.signal.aborted) return;
-          if (remainder.length) throw new Error('PCM incompleto');
-          if (!produced) fail('ElevenLabs no devolvió audio para la voz seleccionada.');
-        } finally {
-          reader.releaseLock();
+          wakeEmitter?.();
         }
-      }).catch((error: unknown) => {
-        if (controller.signal.aborted) return; // Un abort cancela el delay/lectura; no es un error que reportar.
-        if (error instanceof ElevenLabsError && error.statusCode) {
-          fail(`ElevenLabs rechazó la síntesis de voz (HTTP ${error.statusCode}). Revisa la clave, la voz y la cuota.`);
-        } else {
-          fail('No se pudo completar el audio de ElevenLabs. Revisa la conexión y vuelve a intentar.');
+        if (controller.signal.aborted) return;
+        if (remainder.length) throw new Error('PCM incompleto');
+        if (!produced) {
+          fail('ElevenLabs no devolvió audio para la voz seleccionada.');
+          return;
         }
-      });
+      } finally {
+        reader.releaseLock();
+      }
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return;
-      if (error instanceof ElevenLabsError && error.statusCode) {
-        fail(`ElevenLabs rechazó la síntesis de voz (HTTP ${error.statusCode}). Revisa la clave, la voz y la cuota.`);
-      } else {
-        fail('No se pudo completar el audio de ElevenLabs. Revisa la conexión y vuelve a intentar.');
-      }
+      const message = error instanceof Error && error.message === 'inactivity_timeout'
+        ? 'ElevenLabs dejó de enviar audio. Revisa la conexión y vuelve a intentar.'
+        : error instanceof ElevenLabsError && error.statusCode
+          ? `ElevenLabs rechazó la síntesis de voz (HTTP ${error.statusCode}). Revisa la clave, la voz y la cuota.`
+          : 'No se pudo completar el audio de ElevenLabs. Revisa la conexión y vuelve a intentar.';
+      fail(message);
+    }).finally(() => {
+      downloadsPending--;
+      wakeEmitter?.();
+      signalDone();
     });
   }
 
@@ -121,7 +231,7 @@ export function createVoiceStream(voice: ElevenLabsVoice, language: string, onEv
       text += delta;
       clearTimeout(pause);
       while (text) {
-        const boundary = /[.!?…]+[”"’')\]]*(?=\s)|\n/.exec(text);
+        const boundary = /[.!?¡¿]+["')\]]*(?=\s)|\n/.exec(text);
         if (boundary && boundary.index < phraseLength) {
           enqueue(boundary.index + boundary[0].length);
         } else if (text.length > phraseLength) {
@@ -135,25 +245,33 @@ export function createVoiceStream(voice: ElevenLabsVoice, language: string, onEv
     },
     async finish(deadline: number) {
       clearTimeout(pause);
+      allTextEnqueued = true;
       enqueue(text.length);
-      // La síntesis es rápida, pero la reproducción va en tiempo real: el tope
-      // debe cubrir el audio ya encolado (`playbackEnd`) más un margen, no un
-      // valor fijo que cortaría las frases finales largas. Se rearma tras la
-      // síntesis, cuando ya se conoce todo el audio pendiente.
-      let timeout: ReturnType<typeof setTimeout> | undefined;
-      const arm = () => {
-        const remaining = Math.max(0, playbackEnd - performance.now());
-        const budget = remaining + Math.max(3_000, deadline - Date.now());
-        timeout = setTimeout(() => fail('ElevenLabs tardó demasiado en completar el final de la traducción.'), budget);
-      };
+      ensureEmitter();
+      touch();
+
+      const finished = new Promise<void>((resolve, reject) => {
+        finishResolver = resolve;
+        finishRejecter = reject;
+      });
+      // Si ya terminó antes de instalar los resolvers.
+      signalDone();
+
+      const watchdog = (async () => {
+        while (!controller.signal.aborted) {
+          const wait = inactivityMs - (now() - lastActivityAt);
+          if (wait <= 0) {
+            fail('ElevenLabs tardó demasiado en completar el final de la traducción.');
+            return;
+          }
+          await sleep(Math.min(wait, 200), controller.signal).catch(() => {});
+        }
+      })();
+
       try {
-        arm();
-        await synth;
-        clearTimeout(timeout);
-        arm();
-        await playback;
+        void deadline; // El tope ahora es por inactividad; se conserva el parámetro por compatibilidad.
+        await Promise.race([finished, watchdog, emitter ?? Promise.resolve()]);
       } finally {
-        clearTimeout(timeout);
         abort();
       }
     },

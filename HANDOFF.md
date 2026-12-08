@@ -44,10 +44,10 @@ La UI se reorganizó en **tres pestañas de modo** en el centro del hero, para q
 | Módulo | Responsabilidad |
 | --- | --- |
 | `web/index.html`, `web/src/main.ts`, `web/src/styles.css` | UI, selección de fuente, estados y subtítulos. Mantener sincronizados los IDs que usa `main.ts`. |
-| `web/src/audio/capture.ts`, `web/public/pcm-worklet.js` | Captura de micrófono con `getUserMedia` o pestaña con `getDisplayMedia`, PCM mono a 16 kHz. |
+| `web/src/audio/capture.ts`, `web/public/pcm-worklet.js` | Captura de micrófono con `getUserMedia` o pestaña con `getDisplayMedia`, PCM16 mono a 24 kHz. |
 | `web/src/audio/translationSession.ts` | Ciclo de vida de captura, WebSocket y reproducción. Espera el audio final al terminar. |
 | `web/src/net/client.ts`, `server/src/ws/session.ts` | Transporte de PCM y eventos JSON entre Chrome y Fastify. Acepta EN→ES y ES→EN. |
-| `server/src/providers/openai.ts` | OpenAI Realtime Translation. Convierte el PCM entre 16 y 24 kHz. |
+| `server/src/providers/openai.ts` | OpenAI Realtime Translation. El audio viaja a 24 kHz de extremo a extremo. |
 | `web/src/audio/playback.ts` | Reproduce PCM traducido por Web Audio. Programa bloques sucesivos, aplica volumen y silencio, y drena la cola al cerrar. |
 
 El borrador antiguo de Azure/Express (`web/src/ui/app.ts`, `web/src/translation/`, `web/src/types.ts`) se eliminó del árbol; estaba fuera de los puntos de entrada activos y queda en el historial de Git. El frontend real carga `/src/main.ts`, y el servidor activo es `server/src/index.ts`. La salida `web/dist/` corresponde a la compilación de Vite del frontend activo.

@@ -11,11 +11,12 @@ interface SessionEvents {
   onOriginal(text: string, isFinal: boolean): void;
   onTranslation(text: string, isFinal: boolean): void;
   onError(message: string): void;
+  onWarning?(message: string): void;
   onEnd(): void;
 }
 
 export class AudioTranslationSession {
-  readonly playback = new AudioPlayback(CAPTURE_SAMPLE_RATE);
+  readonly playback: AudioPlayback;
   private readonly client: TranslationClient;
   private capture?: AudioCapture;
   private timer?: ReturnType<typeof setTimeout>;
@@ -25,6 +26,9 @@ export class AudioTranslationSession {
   private paused = false;
 
   constructor(url: string, private readonly input: Input, private readonly events: SessionEvents, voiceId?: string | null, translateToEnglish = input === 'microphone') {
+    this.playback = new AudioPlayback(CAPTURE_SAMPLE_RATE, droppedSeconds => {
+      if (!this.closed) this.events.onWarning?.(`Se perdió audio por retraso (${Math.round(droppedSeconds)} s acumulados).`);
+    });
     this.client = new TranslationClient(url, {
       onReady: provider => {
         if (this.closed || this.finishing) return;
